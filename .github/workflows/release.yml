@@ -131,8 +131,12 @@ jobs:
 
       - name: Install Python dependencies for App Store Connect API
         run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install "PyJWT[crypto]>=2.8.0"
+          set -euo pipefail
+          VENV_DIR="${RUNNER_TEMP}/asc-venv"
+          python3 -m venv "${VENV_DIR}"
+          "${VENV_DIR}/bin/pip" install --upgrade pip
+          "${VENV_DIR}/bin/pip" install "PyJWT[crypto]>=2.8.0"
+          echo "${VENV_DIR}/bin" >> "${GITHUB_PATH}"
 
       - name: Setup signing keychain and import Apple Distribution certificate
         id: cert
