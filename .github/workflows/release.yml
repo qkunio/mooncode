@@ -308,19 +308,24 @@ jobs:
           SUBMIT_FOR_REVIEW: ${{ steps.meta.outputs.submit_for_review }}
         run: |
           set -euo pipefail
-          EXTRA_ARGS=()
           if [ "${SUBMIT_FOR_REVIEW}" != "true" ]; then
-            EXTRA_ARGS+=(--skip-submit)
+            python3 scripts/asc_submit.py submit \
+              --bundle-id "${BUNDLE_ID}" \
+              --version "${VERSION}" \
+              --build-number "${BUILD_NUMBER}" \
+              --locale "${LOCALE}" \
+              --whats-new-file "${NOTES_FILE}" \
+              --release-type "${RELEASE_TYPE}" \
+              --skip-submit
+          else
+            python3 scripts/asc_submit.py submit \
+              --bundle-id "${BUNDLE_ID}" \
+              --version "${VERSION}" \
+              --build-number "${BUILD_NUMBER}" \
+              --locale "${LOCALE}" \
+              --whats-new-file "${NOTES_FILE}" \
+              --release-type "${RELEASE_TYPE}"
           fi
-
-          python3 scripts/asc_submit.py submit \
-            --bundle-id "${BUNDLE_ID}" \
-            --version "${VERSION}" \
-            --build-number "${BUILD_NUMBER}" \
-            --locale "${LOCALE}" \
-            --whats-new-file "${NOTES_FILE}" \
-            --release-type "${RELEASE_TYPE}" \
-            "${EXTRA_ARGS[@]}"
 
       - name: Create GitHub Release
         env:
