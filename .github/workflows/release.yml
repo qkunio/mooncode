@@ -47,13 +47,14 @@ concurrency:
 jobs:
   release:
     name: Archive, Upload & Submit
-    runs-on: macos-26
+    runs-on: xcode-27
     environment: appstore-release
     timeout-minutes: 90
     permissions:
       contents: write
 
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       BUNDLE_ID: com.qinkun.kimicode
       SCHEME: KimiCode
       PROJECT: KimiCode.xcodeproj
@@ -126,7 +127,14 @@ jobs:
 
       - name: Verify Xcode toolchain
         run: |
+          set -euo pipefail
           xcodebuild -version
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK: ${SDK_VERSION}"
+          if [[ "${SDK_VERSION}" != "27.1" && "${SDK_VERSION}" != 27.1.* ]]; then
+            echo "::error::Expected iPhoneOS SDK 27.1.x, got ${SDK_VERSION}"
+            exit 1
+          fi
           xcodebuild -project "${PROJECT}" -list
 
       - name: Install Python dependencies for App Store Connect API
