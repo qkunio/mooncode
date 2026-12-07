@@ -17,8 +17,8 @@
 - **Xcode Cloud**：原 `Default`（监听 `main` 分支自动 Archive）工作流已于 2026-11-25 停用，发版统一走 GitHub Actions。
 - **当前线上 / 审核状态**：
   - 线上当前可分发版本：**`1.10`**（Tag `v1.10`，构建号 `20261202.3`，已上架）。
-  - 待提交版本：**`1.11`**（Tag `v1.11`，构建号 `20261207.2`）已于 2026-12-07 首次通过 **`xcode-27`**（`Xcode 27.2` / `iPhoneOS 27.2 SDK`）全自动完成 Archive、上传 App Store Connect、创建 `1.11`（`AFTER_APPROVAL`）、写入 `zh-Hans` 更新日志并绑定 Build；本次以 `submit_for_review: false`（`--skip-submit`）停在 **准备提交（`PREPARE_FOR_SUBMISSION`）**，等待在网页端上传 iPhone Duo 外屏/内屏配图（`marketing/appstore/duo-outer-{1..3}.png` 与 `duo-inner-{1..3}.png`）后手动点击提审。
-  - `qkunio/mooncode-bot` 已同步推进至 `2.9.0` 兼容，当前 `release.auto` 暂为 `false`，待 `1.11` 提交审核后可按需恢复为 `true`。
+  - 在审版本：**`1.11`**（Tag `v1.11`，构建号 `20261207.2`）已于 2026-12-07 首次通过 **`xcode-27`**（`Xcode 27.2` / `iPhoneOS 27.2 SDK`）全自动完成 Archive、上传 App Store Connect、创建 `1.11`（`AFTER_APPROVAL`）、写入 `zh-Hans` 更新日志并绑定 Build；随后已在网页端补充上传 iPhone Duo 外屏/内屏配图（`marketing/appstore/duo-outer-{1..3}.png` 与 `duo-inner-{1..3}.png`）并**成功提交 App Store 审核**（过审自动上架，后续版本将自动继承 Duo 配图）。
+  - `qkunio/mooncode-bot` 已同步至 `2.9.0` 兼容并恢复 `release.auto: true`。
 
 ### 自动化接入清单
 
@@ -168,6 +168,6 @@ gh run list --workflow=release.yml
 
 | App Store 版本 | 包内版本 / Build | Git Tag | 日期 | 发布方式 | 状态 | 备注 |
 |---|---|---|---|---|---|---|
-| `1.11` | `1.11` / `20261207.2` | `v1.11` | 2026-12-07 | GitHub Actions（`xcode-27` / `--skip-submit`） | 准备提交（待上传 Duo 配图后提审） | 首次以 `Xcode 27.2 / iPhoneOS 27.2 SDK` 自动 Archive、上传并建版；含 iPhone Duo 内外屏全量适配、Kimi Code `2.9.0`（2026-12-08 及之前）兼容与 Duo 宣传图 |
+| `1.11` | `1.11` / `20261207.2` | `v1.11` | 2026-12-07 | GitHub Actions（`xcode-27`）+ 网页端补 Duo 配图提审 | 等待审核（`AFTER_APPROVAL`） | 首次以 `Xcode 27.2 / iPhoneOS 27.2 SDK` 自动 Archive、上传并建版；含 iPhone Duo 内外屏全量适配、Duo 外屏/内屏宣传图、Kimi Code `2.9.0`（2026-12-08 及之前）兼容 |
 | `1.10` | `1.10` / `20261202.3` | `v1.10` | 2026-12-02 | GitHub Actions 自动 | 已上架（可分发） | 首次 CI 全自动跑通并过审上线（切换 `xcode-27` 前的 `Xcode 26.6 / iOS 26.5 SDK` 构建）；流式性能优化、MoonCode 图标焕新、移除用量估算与海报分享、Bug 修复 |
 | `1.9` | `1.8` / `2` | — | 2026-11-24 | Xcode 手动 | 已上架（可分发） | 2026-11-25 确认过审上线；历史版本错位，下版起由 CI 从 `v1.10` 自动对齐 |
