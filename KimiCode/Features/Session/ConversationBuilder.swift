@@ -56,6 +56,8 @@ struct CompactionEntry: Sendable, Equatable {
     let tokensBefore: Int?
     let tokensAfter: Int?
     let summary: String?
+    let failed: Bool
+    let errorMessage: String?
 }
 
 struct AssistantEntry: Sendable, Equatable {
@@ -355,16 +357,21 @@ enum ConversationBuilder {
     ) -> [ChatEntry] {
         switch item {
         case let .marker(marker):
-            guard marker.marker == "compaction", marker.payload?["phase"]?.stringValue == "completed" else {
+            guard marker.marker == "compaction",
+                  let phase = marker.payload?["phase"]?.stringValue,
+                  phase == "completed" || phase == "failed" else {
                 return []
             }
-            let result = marker.payload?["result"]
+            let failed = phase == "failed"
+            let result: JSONValue? = failed ? nil : marker.payload?["result"]
             return [ChatEntry(id: marker.markerId, kind: .compaction(CompactionEntry(
                 id: marker.markerId,
                 auto: compactionTrigger(before: position, in: state.items) != "manual",
                 tokensBefore: result?["tokensBefore"]?.intValue,
                 tokensAfter: result?["tokensAfter"]?.intValue,
-                summary: result?["summary"]?.stringValue
+                summary: result?["summary"]?.stringValue,
+                failed: failed,
+                errorMessage: failed ? marker.payload?["error"]?["message"]?.stringValue : nil
             )))]
 
         case .taskref:

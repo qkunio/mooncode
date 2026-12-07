@@ -1558,19 +1558,31 @@ private struct CompactionDivider: View, Equatable {
     }
 
     var body: some View {
-        LabeledDivider {
-            if entry.summary?.isEmpty == false {
-                Button {
-                    isShowingSummary = true
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(title)
-                        Text("查看摘要").foregroundStyle(Palette.kimi)
+        VStack(spacing: 4) {
+            LabeledDivider {
+                if !entry.failed, entry.summary?.isEmpty == false {
+                    Button {
+                        isShowingSummary = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(title)
+                            Text("查看摘要").foregroundStyle(Palette.kimi)
+                        }
                     }
+                    .buttonStyle(.plain)
+                } else if entry.failed {
+                    Text(title).foregroundStyle(Palette.danger)
+                } else {
+                    Text(title)
                 }
-                .buttonStyle(.plain)
-            } else {
-                Text(title)
+            }
+            if entry.failed, let errorMessage = entry.errorMessage, !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12)
             }
         }
         .padding(.top, 2)
@@ -1593,6 +1605,7 @@ private struct CompactionDivider: View, Equatable {
     }
 
     private var title: String {
+        if entry.failed { return "上下文压缩失败" }
         let base = entry.auto ? "已自动压缩上下文" : "上下文已压缩"
         guard let before = entry.tokensBefore, let after = entry.tokensAfter else { return base }
         return base + "（\(Self.tokens(before)) → \(Self.tokens(after)) tokens）"

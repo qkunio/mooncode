@@ -70,3 +70,15 @@ curl -H "Authorization: Bearer $REFRESH_TOKEN" \
   并在首屏失败时辅助判定 2.6+ WS 协议。供应商协议新增 `bedrock`。
 
 上面的 JSON 快照仍是 2.0.0 协议，不代表 2.5.2 / 2.6.0 / 2.7.2 的完整接口。
+
+## 2.9.0 失败压缩项目兼容（2026-12-07）
+
+已对照 Kimi Code 2.9.0（`914549ff`）的 KAP 契约：
+
+- 失败压缩 system item 的 `error` 可携带 `{code,message,status_code,request_id,provider_error_code,...}` 对象。
+  iOS 的 `ConversationItem` / `ConversationItemPatch` 复用 `ConversationError`，同时接受旧字符串和新对象，
+  保留完整错误详情；转换为 `TranscriptFrame` 时保留 `message`，避免整页 GET turns 或 WS 帧解码失败。
+- 压缩 marker 按 `item.outcome` 生成 `completed` / `failed`。失败项保留错误对象，不生成成功的 token / summary
+  结果，界面展示失败状态与错误信息；旧服务端及旧记录缺少 `outcome` 时仍按 `completed` 处理。
+- 回归覆盖 GET turns 完整信封、WS `turns`、`item.started` / `item.ended` / `item.updated`，以及成功、失败、
+  缺省 `outcome` 和旧字符串错误。
