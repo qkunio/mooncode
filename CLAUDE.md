@@ -61,8 +61,9 @@ iPhone Duo / iPad 等大屏（`horizontalSizeClass == .regular && verticalSizeCl
 detail 双栏，避免系统 split view 退化成 overlay；`≥ 720pt` 切换为 `NavigationSplitView`。两种 regular 布局共享同一
 侧栏可见性状态，都能收起 / 恢复侧栏并在显示时刷新侧栏数据；常驻侧栏下设备列表轮询拉长至 20 秒且仅在前台活跃时运行。
 折叠切换不重建 `AppModel`，会话与输入草稿保持连续；正文、用户气泡、骨架屏与 composer 在宽窗口中统一限制在 820pt
-阅读宽度内。欢迎流程的返回键使用系统 toolbar，让 iOS 27.1 自动放入 Duo 的竖向控制区；compact 抽屉提供可访问的
-「关闭侧栏」按钮与遮罩层无障碍关闭操作。
+阅读宽度内。欢迎流程在 `RootView` 层对 iPhone Duo（iOS 27.1+）禁用竖向控制区以保持整页居中，进入主界面后恢复右侧竖向状态栏，
+同时聊天工具栏项（`≡`、上下文圆环、`📁`）在存在竖向栏（`hasDuoVerticalBar`）时通过 `.axisBehavior(.horizontalOnly)` 保持在顶部横排；
+Duo 内屏竖屏（`narrowRegularLayout`）不裁剪右侧 `NavigationStack` 以保留顶栏 `≡`、上下文环与 `📁`，并在 `isDuoRegularScreen` 下将左侧栏放进 `NavigationStack`（`.topBarLeading` + `.sharedBackgroundVisibility(.hidden)`）使「Moon Code」与右侧顶栏按钮齐平、同时忽略键盘底边距；Duo 内屏横屏（`NavigationSplitView`）将「Moon Code」放入 `.principal` 与系统收起按钮齐平并忽略键盘底边距；外屏抽屉在 `hasDuoVerticalBar` 下补齐顶部空高与底部账号卡对齐。所有设备的侧栏均不再显示右上角 `×`，compact 抽屉通过右侧遮罩点击、左滑及遮罩/Escape 无障碍操作关闭。除全设备移除 `×` 外，以上 Duo 专属修饰符均以 `iOS 27.1+` / `hasDuoVerticalBar` / `isDuoRegularScreen` 为条件，不影响非 Duo 设备。
 
 **每个元素的数据来源（照抄官方网页端的做法，见 `dist-web` bundle）：**
 

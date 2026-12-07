@@ -51,7 +51,7 @@ struct UpdateNoticeSheet: View {
                                 .font(.title.weight(.bold))
                                 .multilineTextAlignment(.center)
 
-                            Text("支持\(Text("「\(KimiConfig.supportedKimiCodeDate)」").foregroundStyle(.primary).fontWeight(.medium))前的 Kimi\u{00A0}Code 版本\n若 Kimi\u{00A0}Code 更新引发错误，可随时使用网页版")
+                            Text("适配\(Text("「\(KimiConfig.supportedKimiCodeDate)」").foregroundStyle(.primary).fontWeight(.medium))及之前的 Kimi\u{00A0}Code 版本\n若 Kimi\u{00A0}Code 更新引发错误，可随时使用网页版")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .lineSpacing(4)

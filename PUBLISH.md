@@ -16,9 +16,8 @@
 - **签名证书有效期**：`Apple Distribution` 证书有效期至 **2027-11-25**（到期前需重新导出 `.p12` 更新 Secret）
 - **Xcode Cloud**：原 `Default`（监听 `main` 分支自动 Archive）工作流已于 2026-11-25 停用，发版统一走 GitHub Actions。
 - **当前线上 / 审核状态**：
-  - 线上当前可分发版本：**`1.9`**（包内版本 `1.8` / Build `2`）。
-  - 新版 **`1.10`**（Tag `v1.10`，构建号 `20261202.3`）已于 2026-12-02 首次通过 GitHub Actions（原 `macos-26` / `Xcode 26.6` + `iOS 26.5 SDK`）全自动流水线完成 Archive、上传、填写 `zh-Hans` 更新日志并**成功提交 App Store 审核**（`AFTER_APPROVAL`，过审自动上架）；从本版起 `Git Tag = 包内 MARKETING_VERSION = App Store 版本号` 完全对齐，下一版将从 `v1.11` 递增。
-  - **iPhone Duo 构建就绪（2026-12-07）**：`.github/workflows/release.yml` 已切换至 **`xcode-27`** Runner（自动通过 `DEVELOPER_DIR` 选用最高正式版 `Xcode >= 27.1`、排除 beta，并校验 `iPhoneOS SDK >= 27.1`），`scripts/make_screenshots.py` 也已补齐 `duo-outer`（`1398×2034`）与 `duo-inner`（`2853×2007` 横屏 / `2007×2853` 竖屏）画布规格；**当前暂未触发发版或提审**，待 `1.10` 过审后再发 `v1.11` 时将直接以 iOS 27.1+ SDK 原生支持 iPhone Duo。
+  - 线上当前可分发版本：**`1.10`**（Tag `v1.10`，构建号 `20261202.3`，2026-12-02 首次通过 GitHub Actions 全自动流水线提审并已过审上架；从本版起 `Git Tag = 包内 MARKETING_VERSION = App Store 版本号` 完全对齐，下一版将从 `v1.11` 递增）。
+  - **iPhone Duo 构建就绪（2026-12-07）**：`.github/workflows/release.yml` 已切换至 **`xcode-27`** Runner（自动通过 `DEVELOPER_DIR` 选用最高正式版 `Xcode >= 27.1`、排除 beta，并校验 `iPhoneOS SDK >= 27.1`），`scripts/make_screenshots.py` 也已补齐 `duo-outer`（`1398×2034`）与 `duo-inner`（`2853×2007` 横屏 / `2007×2853` 竖屏）画布规格；准备合入 Duo 适配与 Kimi Code `2.9.0` 兼容后发 `v1.11`。
 
 ### 自动化接入清单
 
@@ -168,5 +167,5 @@ gh run list --workflow=release.yml
 
 | App Store 版本 | 包内版本 / Build | Git Tag | 日期 | 发布方式 | 状态 | 备注 |
 |---|---|---|---|---|---|---|
-| `1.10` | `1.10` / `20261202.3` | `v1.10` | 2026-12-02 | GitHub Actions 自动 | 等待审核（`AFTER_APPROVAL`） | 首次 CI 全自动跑通并提审（切换 `xcode-27` 前的 `Xcode 26.6 / iOS 26.5 SDK` 构建）；流式性能优化、MoonCode 图标焕新、移除用量估算与海报分享、Bug 修复 |
+| `1.10` | `1.10` / `20261202.3` | `v1.10` | 2026-12-02 | GitHub Actions 自动 | 已上架（可分发） | 首次 CI 全自动跑通并过审上线（切换 `xcode-27` 前的 `Xcode 26.6 / iOS 26.5 SDK` 构建）；流式性能优化、MoonCode 图标焕新、移除用量估算与海报分享、Bug 修复 |
 | `1.9` | `1.8` / `2` | — | 2026-11-24 | Xcode 手动 | 已上架（可分发） | 2026-11-25 确认过审上线；历史版本错位，下版起由 CI 从 `v1.10` 自动对齐 |

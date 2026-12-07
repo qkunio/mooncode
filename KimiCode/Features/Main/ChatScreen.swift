@@ -17,6 +17,7 @@ struct ChatScreen: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
+    @Environment(\.hasDuoVerticalBar) private var hasDuoVerticalBar
     @State private var isAddingWorkspace = false
     @State private var confirmedEmptyDeviceID: String?
     /// 加载中的小脸与对话页欢迎语里的小脸是同一个：数据到了就从这里滑到对话页的位置。
@@ -92,6 +93,7 @@ struct ChatScreen: View {
                     }
                     .accessibilityHidden(isAccessibilityHidden)
                 }
+                .duoHorizontalToolbarOnly(hasDuoVerticalBar)
             }
             if let chat = app.chat {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -106,6 +108,7 @@ struct ChatScreen: View {
                     }
                     .accessibilityHidden(isAccessibilityHidden)
                 }
+                .duoHorizontalToolbarOnly(hasDuoVerticalBar)
             }
         }
         .accessibilityElement(children: isAccessibilityHidden ? .ignore : .contain)
@@ -531,5 +534,19 @@ private struct SkeletonBar: View {
             .fill(fill)
             .frame(maxWidth: .infinity)
             .frame(height: height)
+    }
+}
+
+private extension ToolbarContent {
+    /// 仅在 iPhone Duo 存在右侧竖向控制区（`hasDuoVerticalBar == true`）时启用 `.horizontalOnly`，
+    /// 让聊天页工具栏按钮（≡、上下文环、📁）留在顶部横栏不拆进右侧竖列；
+    /// 无竖向栏的场景（Duo 内屏竖屏、普通 iPhone、iPad）保持系统默认行为。
+    @ToolbarContentBuilder
+    func duoHorizontalToolbarOnly(_ active: Bool) -> some ToolbarContent {
+        if active, #available(iOS 27.1, *) {
+            axisBehavior(.horizontalOnly)
+        } else {
+            self
+        }
     }
 }

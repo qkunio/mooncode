@@ -61,5 +61,5 @@ enum KimiConfig {
     /// 「Kimi 订阅」这组模型的 provider id（网页端常量 `gT`）。模型菜单里这组排最前。
     static let kimiSubscriptionProvider = "managed:kimi-code"
     /// 当前版本已验证适配的 Kimi Code 截止日期（每次发版更新此处，用于更新通知弹窗）。
-    static let supportedKimiCodeDate = "2026年12月2日"
+    static let supportedKimiCodeDate = "2026年12月8日"
 }

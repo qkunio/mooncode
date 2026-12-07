@@ -8,6 +8,7 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.hasDuoVerticalBar) private var hasDuoVerticalBar
     @State private var isSidebarOpen = false
     @State private var dragTranslation: CGFloat = 0
     @State private var isDraggingSidebar = false
@@ -69,11 +70,19 @@ struct MainView: View {
         }
     }
 
+    /// 仅在 iPhone Duo 展开内屏（iPhone 形态 + 双维度 regular）时为 true；普通 iPhone 与 iPad 恒为 false。
+    private var isDuoRegularScreen: Bool {
+        usesRegularLayout && UIDevice.current.userInterfaceIdiom == .phone
+    }
+
     private var regularLayout: some View {
         GeometryReader { geometry in
             Group {
                 if geometry.size.width < 720 {
-                    narrowRegularLayout(width: geometry.size.width)
+                    narrowRegularLayout(
+                        width: geometry.size.width,
+                        extraTopPadding: duoSidebarExtraTopPadding(for: geometry.safeAreaInsets)
+                    )
                 } else {
                     splitRegularLayout
                 }
@@ -81,16 +90,42 @@ struct MainView: View {
         }
     }
 
-    private func narrowRegularLayout(width: CGFloat) -> some View {
+    private func narrowRegularLayout(width: CGFloat, extraTopPadding: CGFloat) -> some View {
         let sidebarWidth = min(min(max(width * 0.36, 220), 260), width)
         let detailWidth = max(0, isRegularSidebarVisible ? width - sidebarWidth : width)
         return HStack(spacing: 0) {
             if isRegularSidebarVisible {
-                SidebarView(close: {}, isVisible: true, showsCloseButton: false, isPersistent: true)
-                    .frame(width: sidebarWidth)
-                    .frame(maxHeight: .infinity)
-                    .overlay(alignment: .trailing) { Divider() }
-                    .transition(.move(edge: .leading))
+                Group {
+                    if isDuoRegularScreen {
+                        // iPhone Duo 内屏竖屏顶部安全区 82pt 容纳角标状态栏；
+                        // 将左侧栏放入 NavigationStack 顶栏，使 Moon Code 与右侧 ≡ / 上下文环 / 📁 水平齐平，
+                        // 且忽略键盘底边距避免输入时底部账号卡上浮。非 Duo iPad 走下方分支不受影响。
+                        NavigationStack {
+                            SidebarView(
+                                close: {},
+                                isVisible: true,
+                                isPersistent: true,
+                                headerStyle: .navigationBarLeading,
+                                ignoresKeyboard: true
+                            )
+                            .navigationBarTitleDisplayMode(.inline)
+                        }
+                        .ignoresSafeArea(.keyboard, edges: .bottom)
+                    } else {
+                        SidebarView(
+                            close: {},
+                            isVisible: true,
+                            isPersistent: true,
+                            ignoresKeyboard: hasDuoVerticalBar,
+                            extraTopPadding: extraTopPadding
+                        )
+                    }
+                }
+                .frame(width: sidebarWidth)
+                .frame(maxHeight: .infinity)
+                .overlay(alignment: .trailing) { Divider().ignoresSafeArea() }
+                .transition(.move(edge: .leading))
+                .zIndex(1)
             }
 
             chatNavigation(
@@ -101,14 +136,19 @@ struct MainView: View {
             )
             .frame(width: detailWidth)
             .frame(maxHeight: .infinity)
-            .clipped()
         }
     }
 
     private var splitRegularLayout: some View {
         NavigationSplitView(columnVisibility: splitColumnVisibility) {
-            SidebarView(close: {}, isVisible: isRegularSidebarVisible, showsCloseButton: false, isPersistent: true)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
+            SidebarView(
+                close: {},
+                isVisible: isRegularSidebarVisible,
+                isPersistent: true,
+                headerStyle: hasDuoVerticalBar ? .navigationBarPrincipal : .inline,
+                ignoresKeyboard: hasDuoVerticalBar
+            )
+            .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
         } detail: {
             chatNavigation(
                 showsSidebarToggle: false,
@@ -158,8 +198,8 @@ struct MainView: View {
                 SidebarView(
                     close: { setSidebar(open: false) },
                     isVisible: isSidebarOpen,
-                    showsCloseButton: true,
-                    isPersistent: false
+                    isPersistent: false,
+                    extraTopPadding: duoSidebarExtraTopPadding(for: geometry.safeAreaInsets)
                 )
                 .frame(width: sidebarWidth)
                 .offset(x: (progress - 1) * (sidebarWidth + leadingInset))
@@ -205,6 +245,13 @@ struct MainView: View {
         withAnimation(.smooth(duration: 0.25)) {
             isRegularSidebarVisible.toggle()
         }
+    }
+
+    /// iPhone Duo 竖向状态栏在右侧时，顶部安全区接近 0 而底部仍有 Home 指示条安全区；
+    /// 补齐顶部空高使侧栏头部上边距与底部账号卡下边距一致（同时与右侧 `≡` 按钮水平齐平）；非 Duo 设备恒为 0。
+    private func duoSidebarExtraTopPadding(for insets: EdgeInsets) -> CGFloat {
+        guard hasDuoVerticalBar else { return 0 }
+        return max(0, insets.bottom - insets.top - 12)
     }
 
     private func openProgress(sidebarWidth: CGFloat) -> CGFloat {
@@ -327,6 +374,17 @@ private struct SidebarPanGesture: UIGestureRecognizerRepresentable {
         ) -> Bool {
             // 列表滚动先等方向判断；纵向会立即失败放行，横向则取消列表滚动。
             otherGestureRecognizer is UIPanGestureRecognizer
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// 仅在系统启用竖向控制区（iPhone Duo，iOS 27.1+）时为 true；普通 iPhone / iPad 及旧系统恒为 false。
+    var hasDuoVerticalBar: Bool {
+        if #available(iOS 27.1, *) {
+            toolbarVerticalEdge != nil
+        } else {
+            false
         }
     }
 }

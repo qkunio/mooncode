@@ -4,10 +4,23 @@ import SwiftUI
 /// 个人面板里管理默认模型 / 强度 / 权限、设备显示偏好和退出登录。
 
 struct SidebarView: View {
+    /// 侧栏头部放进顶栏的方式：非 Duo 设备保持 `.inline`（不放进顶栏）；
+    /// Duo `NavigationSplitView` 用 `.principal` 与系统收起按钮同行齐平；
+    /// Duo 内屏竖屏独立 `NavigationStack` 无右侧按钮，用 `.leading` 与下方列表左对齐。
+    enum HeaderStyle {
+        case inline
+        case navigationBarPrincipal
+        case navigationBarLeading
+    }
+
     let close: () -> Void
     let isVisible: Bool
-    let showsCloseButton: Bool
     var isPersistent = false
+    var headerStyle: HeaderStyle = .inline
+    /// 仅在 iPhone Duo 双栏常驻侧栏下为 true：右侧输入弹键盘时侧栏底部账号卡不跟着上浮。
+    var ignoresKeyboard = false
+    /// 仅在 iPhone Duo 非导航栏侧栏下用于补齐顶部留白，使上下空高与底部账号卡一致。
+    var extraTopPadding: CGFloat = 0
 
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
@@ -26,14 +39,15 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-                .padding(.leading, 20)
-                .padding(.trailing, showsCloseButton ? 6 : 20)
-                .padding(.top, 8)
+            if headerStyle == .inline {
+                header
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8 + extraTopPadding)
+            }
 
             if showsDevicesInSidebar {
                 DeviceStrip()
-                    .padding(.top, 14)
+                    .padding(.top, headerStyle == .inline ? 14 : 8)
             }
 
             addFolderRow
@@ -48,9 +62,30 @@ struct SidebarView: View {
                         .padding(.bottom, 8)
                 }
         }
+        .ignoresSafeArea(ignoresKeyboard ? .keyboard : [], edges: .bottom)
+        .toolbar {
+            if headerStyle == .navigationBarPrincipal {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 0) {
+                        brandTitle
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, 4)
+                }
+            } else if headerStyle == .navigationBarLeading {
+                ToolbarItem(placement: .topBarLeading) {
+                    brandTitle
+                        .fixedSize()
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+        }
         .background(
             Color(colorScheme == .dark ? .secondarySystemBackground : .systemGroupedBackground)
         )
+        .accessibilityAction(.escape) {
+            if !isPersistent { close() }
+        }
         .sheet(isPresented: $isAddingWorkspace) {
             if let client = app.client {
                 AddWorkspaceSheet(client: client) { root in
@@ -91,7 +126,7 @@ struct SidebarView: View {
 
     // MARK: 头部
 
-    private var header: some View {
+    private var brandTitle: some View {
         HStack(spacing: 10) {
             KimiFace(animating: false)
                 .scaleEffect(1.25)
@@ -100,19 +135,12 @@ struct SidebarView: View {
                 .font(.system(.title2, weight: .black))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            if showsCloseButton {
-                Spacer(minLength: 8)
-                Button(action: close) {
-                    MoonIcon("mc-close", size: 16)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("关闭侧栏")
-            }
         }
-        .frame(height: 44)
+    }
+
+    private var header: some View {
+        brandTitle
+            .frame(height: 44)
     }
 
     // MARK: 底部账号
