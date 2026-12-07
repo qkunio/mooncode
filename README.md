@@ -1,12 +1,12 @@
 # MoonCode
 
 KimiCode 的远程控制客户端：在手机上接管电脑里的 Kimi Code。
+</br></br>
+iOS下载链接：[下载MoonCode](https://apps.apple.com/cn/app/mooncode-kimicode%E8%BF%9C%E7%A8%8B%E6%8E%A7%E5%88%B6/id6813777141)
 
 电脑上跑一条 `kimi rc`，手机上用同一个 Kimi 账号登录，就能从 App 里给电脑上的
 Kimi Code 派活：发任务、看它一边思考一边干活、批准或拒绝它要执行的命令、随时叫停。
 官方网页端能做的事，这里用 iOS 原生界面做了一遍 —— 不是网页套壳。
-
-> 目前是自行编译安装（源码仓库），没有上架 App Store。
 
 ---
 
