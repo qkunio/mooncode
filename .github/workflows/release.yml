@@ -47,7 +47,7 @@ concurrency:
 jobs:
   release:
     name: Archive, Upload & Submit
-    runs-on: macos-26
+    runs-on: xcode-27
     environment: appstore-release
     timeout-minutes: 90
     permissions:
@@ -124,9 +124,56 @@ jobs:
           cat "${NOTES_FILE}"
           echo "---------------------------------"
 
-      - name: Verify Xcode toolchain
+      - name: Select and verify Xcode 27.1+ toolchain
         run: |
+          set -euo pipefail
+
+          # Select the newest stable installed Xcode >= 27.1 (e.g. 27.2) so CI stays aligned
+          # with local builds without hardcoding a specific minor app bundle path or picking betas.
+          BEST_XCODE="$(python3 - <<'PY'
+          import pathlib, plistlib
+
+          candidates = []
+          for app in pathlib.Path("/Applications").glob("Xcode*.app"):
+              resolved = app.resolve()
+              if "beta" in app.name.lower() or "beta" in resolved.name.lower():
+                  continue
+              info = app / "Contents" / "Info.plist"
+              if not info.is_file():
+                  continue
+              try:
+                  data = plistlib.loads(info.read_bytes())
+                  ver_str = str(data.get("CFBundleShortVersionString") or "")
+                  parts = tuple(int(p) for p in ver_str.split("."))
+              except Exception:
+                  continue
+              if parts >= (27, 1):
+                  candidates.append((parts, 0 if app.is_symlink() else 1, str(app)))
+
+          if candidates:
+              candidates.sort(reverse=True)
+              print(candidates[0][2])
+          PY
+          )"
+          if [ -z "${BEST_XCODE}" ]; then
+            echo "::error::No stable Xcode >= 27.1 found under /Applications."
+            exit 1
+          fi
+
+          export DEVELOPER_DIR="${BEST_XCODE}/Contents/Developer"
+          echo "DEVELOPER_DIR=${DEVELOPER_DIR}" >> "${GITHUB_ENV}"
+          echo "Selected Xcode: ${DEVELOPER_DIR}"
+
           xcodebuild -version
+          IOS_SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK: ${IOS_SDK_VERSION}"
+          python3 - "${IOS_SDK_VERSION}" <<'PY'
+          import sys
+          ver = tuple(int(p) for p in sys.argv[1].split("."))
+          if ver < (27, 1):
+              print(f"::error::iPhoneOS SDK >= 27.1 is required for native iPhone Duo support (got {sys.argv[1]}).")
+              raise SystemExit(1)
+          PY
           xcodebuild -project "${PROJECT}" -list
 
       - name: Install Python dependencies for App Store Connect API
@@ -152,10 +199,15 @@ jobs:
 
           printf '%s' "${DIST_CERT_P12_BASE64}" | base64 --decode > "${P12_PATH}"
 
-          # macOS Keychain exports legacy PKCS#12 ciphers; try OpenSSL 3 -legacy first.
+          # macOS Keychain exports legacy PKCS#12 ciphers; try default OpenSSL -legacy,
+          # then Homebrew openssl@3 -legacy (for OpenSSL 4+ runners), then unflagged.
           CERT_PEM="${RUNNER_TEMP}/dist_cert.pem"
           if ! openssl pkcs12 -in "${P12_PATH}" -passin env:DIST_CERT_PASSWORD -clcerts -nokeys -legacy -out "${CERT_PEM}" 2>/dev/null; then
-            openssl pkcs12 -in "${P12_PATH}" -passin env:DIST_CERT_PASSWORD -clcerts -nokeys -out "${CERT_PEM}"
+            rm -f "${CERT_PEM}"
+            if ! { [ -x /opt/homebrew/opt/openssl@3/bin/openssl ] && /opt/homebrew/opt/openssl@3/bin/openssl pkcs12 -in "${P12_PATH}" -passin env:DIST_CERT_PASSWORD -clcerts -nokeys -legacy -out "${CERT_PEM}" 2>/dev/null; }; then
+              rm -f "${CERT_PEM}"
+              openssl pkcs12 -in "${P12_PATH}" -passin env:DIST_CERT_PASSWORD -clcerts -nokeys -out "${CERT_PEM}"
+            fi
           fi
           CERT_SERIAL="$(openssl x509 -in "${CERT_PEM}" -noout -serial | sed 's/^serial=//')"
           rm -f "${CERT_PEM}"

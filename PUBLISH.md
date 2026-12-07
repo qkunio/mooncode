@@ -7,8 +7,8 @@
 
 ## 1. 当前发布现状
 
-- **更新日期**：2026-12-02
-- **GitHub 仓库**：`qkunio/mooncode`（Public，GitHub Actions `macos-26` Runner 免费）
+- **更新日期**：2026-12-07
+- **GitHub 仓库**：`qkunio/mooncode`（Public，GitHub Actions `xcode-27` Runner 免费）
 - **Bundle ID**：`com.qinkun.kimicode`（不可变更）
 - **App Store 名称**：MoonCode - KimiCode远程控制客户端
 - **目标语言**：仅简体中文（`zh-Hans`）
@@ -17,7 +17,8 @@
 - **Xcode Cloud**：原 `Default`（监听 `main` 分支自动 Archive）工作流已于 2026-11-25 停用，发版统一走 GitHub Actions。
 - **当前线上 / 审核状态**：
   - 线上当前可分发版本：**`1.9`**（包内版本 `1.8` / Build `2`）。
-  - 新版 **`1.10`**（Tag `v1.10`，构建号 `20261202.3`）已于 2026-12-02 首次通过 GitHub Actions 全自动流水线完成 Archive、上传、填写 `zh-Hans` 更新日志并**成功提交 App Store 审核**（`AFTER_APPROVAL`，过审自动上架）；从本版起 `Git Tag = 包内 MARKETING_VERSION = App Store 版本号` 完全对齐，下一版将从 `v1.11` 递增。
+  - 新版 **`1.10`**（Tag `v1.10`，构建号 `20261202.3`）已于 2026-12-02 首次通过 GitHub Actions（原 `macos-26` / `Xcode 26.6` + `iOS 26.5 SDK`）全自动流水线完成 Archive、上传、填写 `zh-Hans` 更新日志并**成功提交 App Store 审核**（`AFTER_APPROVAL`，过审自动上架）；从本版起 `Git Tag = 包内 MARKETING_VERSION = App Store 版本号` 完全对齐，下一版将从 `v1.11` 递增。
+  - **iPhone Duo 构建就绪（2026-12-07）**：`.github/workflows/release.yml` 已切换至 **`xcode-27`** Runner（自动通过 `DEVELOPER_DIR` 选用最高正式版 `Xcode >= 27.1`、排除 beta，并校验 `iPhoneOS SDK >= 27.1`），`scripts/make_screenshots.py` 也已补齐 `duo-outer`（`1398×2034`）与 `duo-inner`（`2853×2007` 横屏 / `2007×2853` 竖屏）画布规格；**当前暂未触发发版或提审**，待 `1.10` 过审后再发 `v1.11` 时将直接以 iOS 27.1+ SDK 原生支持 iPhone Duo。
 
 ### 自动化接入清单
 
@@ -34,17 +35,19 @@
 - [x] 在 GitHub 仓库创建 `appstore-release` Environment 并填入全部 6 个 Secrets
 - [x] 停用 App Store Connect 中旧的 Xcode Cloud `Default`（`main` 分支）工作流
 - [x] 在 `v1.10` 完成首次云端全自动发版与提审联调（已全绿通过：Archive → 上传 → `zh-Hans` 日志 → 提审 → GitHub Release）
+- [x] 切换 CI Runner 至 `xcode-27`（通过 `DEVELOPER_DIR` 自动选用最高正式版 Xcode 27.1+，为 `v1.11+` 原生支持 iPhone Duo 做准备；已按约定暂不触发发版）
 
 ---
 
 ## 2. 自动发布架构与相关文件
 
-推 `v*` 带注释 Tag，或在 `main` 分支更新 `Config/release-manifest.json`（`enabled: true`）后，GitHub Actions（`macos-26`）全自动完成：
+推 `v*` 带注释 Tag，或在 `main` 分支更新 `Config/release-manifest.json`（`enabled: true`）后，GitHub Actions（`xcode-27`）全自动完成：
 
 ```text
-push Tag (v1.10 + 中文更新日志注释) 或 push Config/release-manifest.json (自动补打 Tag)
+push Tag (v1.11 + 中文更新日志注释) 或 push Config/release-manifest.json (自动补打 Tag)
   → 校验版本号与更新日志
-  → 导入临时 Keychain 中的 Apple Distribution .p12 证书
+  → 自动通过 DEVELOPER_DIR 选择最高正式版 Xcode >= 27.1 并校验 iPhoneOS SDK >= 27.1
+  → 导入临时 Keychain 中的 Apple Distribution .p12 证书（兼容 OpenSSL 4 / openssl@3）
   → scripts/asc_submit.py fetch-profile（自动复用或重建 IOS_APP_STORE 描述文件）
   → 仅在 CI 临时工作区覆写 KimiCode target 的 Release 签名与版本号（不污染 SwiftMath）
   → xcodebuild archive（Release / generic/platform=iOS）
@@ -150,6 +153,7 @@ gh run list --workflow=release.yml
 ## 5. 审核继承、防呆与周期维护
 
 - **自动沿用的项**：新版本创建后，App 审核信息（联系人、审核备注、演示说明）、截图、描述、隐私声明、年龄分级、价格与销售范围、国区备案信息均自动继承自上一版；`ITSAppUsesNonExemptEncryption = NO` 已写入 `project.pbxproj`，上传后自动免答出口合规。
+- **iPhone Duo 截图与徽章说明**：`scripts/make_screenshots.py` 已内置 `duo-outer`（外屏 `1398×2034`）与 `duo-inner`（内屏 `2853×2007` 横屏 / `2007×2853` 竖屏，按原图方向自动适配）画布；因 `scripts/asc_submit.py` 不上传截图，需用 `iPhone Duo` 模拟器截原始图生成后，在 App Store Connect 网页端手动上传（上传后可获得「Optimized for iPhone Duo」徽章；2027 年 4 月起基于 iOS 27.1+ SDK 的提交将强制要求提供）。
 - **内置安全保护**：
   - 目标版本已处于 `WAITING_FOR_REVIEW` / `IN_REVIEW` / `READY_FOR_SALE` 等锁定状态，或已存在进行中的 iOS `reviewSubmission` 时，`scripts/asc_submit.py` 会直接报错退出，避免误伤正在审核中的版本。
   - 若 App Store Connect 中已有另一个未提交的草稿版本阻塞新建版本，脚本会明确打印冲突版本号。
@@ -164,5 +168,5 @@ gh run list --workflow=release.yml
 
 | App Store 版本 | 包内版本 / Build | Git Tag | 日期 | 发布方式 | 状态 | 备注 |
 |---|---|---|---|---|---|---|
-| `1.10` | `1.10` / `20261202.3` | `v1.10` | 2026-12-02 | GitHub Actions 自动 | 等待审核（`AFTER_APPROVAL`） | 首次 CI 全自动跑通并提审；流式性能优化、MoonCode 图标焕新、移除用量估算与海报分享、Bug 修复 |
+| `1.10` | `1.10` / `20261202.3` | `v1.10` | 2026-12-02 | GitHub Actions 自动 | 等待审核（`AFTER_APPROVAL`） | 首次 CI 全自动跑通并提审（切换 `xcode-27` 前的 `Xcode 26.6 / iOS 26.5 SDK` 构建）；流式性能优化、MoonCode 图标焕新、移除用量估算与海报分享、Bug 修复 |
 | `1.9` | `1.8` / `2` | — | 2026-11-24 | Xcode 手动 | 已上架（可分发） | 2026-11-25 确认过审上线；历史版本错位，下版起由 CI 从 `v1.10` 自动对齐 |
