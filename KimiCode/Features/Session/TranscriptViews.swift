@@ -1569,6 +1569,13 @@ private struct CompactionDivider: View, Equatable {
                     }
                 }
                 .buttonStyle(.plain)
+            } else if entry.failed {
+                HStack(spacing: 8) {
+                    Text(title).foregroundStyle(Palette.danger)
+                    if let errorMessage = entry.errorMessage, !errorMessage.isEmpty {
+                        Text(errorMessage)
+                    }
+                }
             } else {
                 Text(title)
             }
@@ -1593,6 +1600,7 @@ private struct CompactionDivider: View, Equatable {
     }
 
     private var title: String {
+        if entry.failed { return "上下文压缩失败" }
         let base = entry.auto ? "已自动压缩上下文" : "上下文已压缩"
         guard let before = entry.tokensBefore, let after = entry.tokensAfter else { return base }
         return base + "（\(Self.tokens(before)) → \(Self.tokens(after)) tokens）"

@@ -15,10 +15,11 @@ struct StreamingChecks {
     static func main() async throws {
         try checkUTF16Append()
         try checkConversationIncrementalSyncParity()
+        try checkCompactionErrorCompatibility()
         try checkProjectionCacheParity()
         checkStreamPacerSmoothRevealAndFlush()
         try checkBenchmark()
-        print("PASS: UTF-16 append, incremental conversation sync parity, projection cache parity, stream pacer grapheme/burst/flush behavior, and streaming performance benchmark")
+        print("PASS: UTF-16 append, incremental conversation sync parity, 2.9 compaction error compatibility, projection cache parity, stream pacer grapheme/burst/flush behavior, and streaming performance benchmark")
     }
 
     // MARK: - 1. UTF-16 appendInPlace 边界用例
@@ -116,7 +117,136 @@ struct StreamingChecks {
         precondition(sawTextDeltaFastPath == 4, "Expected 4 O(1) textDelta fast-path syncs, got \(sawTextDeltaFastPath)")
     }
 
-    // MARK: - 3. ConversationProjectionCache 与全量 ConversationBuilder.build 完全一致
+    // MARK: - 3. Kimi Code 2.9 压缩失败错误与 marker 兼容
+
+    @MainActor
+    static func checkCompactionErrorCompatibility() throws {
+        let objectError = #"{"code":"compaction_failed","message":"上下文未压缩","name":"CompactionError","status_code":500,"request_id":"req-29","provider_error_code":"provider_overloaded","retryable":false}"#
+        let successItem = #"{"type":"system","item_id":"compact-ok","status":"ended","outcome":"completed","created_at":"2026-12-07T01:00:01Z","kind":"compaction","trigger":"auto","tokens_before":20000,"tokens_after":8000,"summary":"ok"}"#
+        let failedItem = #"{"type":"system","item_id":"compact-failed","status":"ended","outcome":"failed","created_at":"2026-12-07T01:00:02Z","kind":"compaction","trigger":"manual","tokens_before":30000,"tokens_after":9000,"summary":"not a success","error":\#(objectError)}"#
+        // 旧服务端及旧记录没有 outcome，error 也可能是纯字符串。
+        let legacyItem = #"{"type":"system","item_id":"compact-legacy","status":"ended","created_at":"2026-12-07T01:00:03Z","kind":"compaction","tokens_before":10000,"tokens_after":4000,"summary":"legacy","error":"legacy error"}"#
+        let toolItem = #"{"type":"tool_call","item_id":"tool-error","step_index":1,"status":"ended","outcome":"failed","created_at":"2026-12-07T01:00:04Z","name":"Bash","error":\#(objectError)}"#
+        let turnJSON = """
+        {"turn_id":"turn-compaction","ordinal":1,"kind":"agent","status":"ended","outcome":"completed","started_at":"2026-12-07T01:00:00Z","steps":[{"index":1,"outcome":"completed","started_at":"2026-12-07T01:00:00Z"}],"items":[\(successItem),\(failedItem),\(legacyItem),\(toolItem)]}
+        """
+
+        // GET turns 的完整成功信封必须能解码，不能因一个对象型 error 丢掉整页。
+        let restEnvelope = try decode(Envelope<ConversationPage>.self, from: """
+        {"code":0,"msg":"ok","data":{"turns":[\(turnJSON)],"has_more":false}}
+        """)
+        guard let page = restEnvelope.data,
+              let items = page.turns.first?.items, items.count == 4 else {
+            preconditionFailure("GET turns page did not decode")
+        }
+        let detailedError = items[1].error
+        precondition(detailedError?.code == "compaction_failed")
+        precondition(detailedError?.message == "上下文未压缩")
+        precondition(detailedError?.name == "CompactionError")
+        precondition(detailedError?.statusCode == 500)
+        precondition(detailedError?.requestID == "req-29")
+        precondition(detailedError?.providerErrorCode == "provider_overloaded")
+        precondition(detailedError?.retryable == false)
+        precondition(items[2].error?.message == "legacy error" && items[2].error?.code == nil)
+
+        func markers(in state: TranscriptState) -> [TranscriptMarker] {
+            state.items.compactMap { item in
+                guard case let .marker(marker) = item, marker.marker == "compaction" else { return nil }
+                return marker
+            }
+        }
+
+        let transcript = ConversationState(page: page).transcriptState
+        let projectedMarkers = markers(in: transcript)
+        precondition(projectedMarkers.map { $0.payload?["phase"]?.stringValue } == ["completed", "failed", "completed"])
+        precondition(projectedMarkers[0].payload?["result"]?["tokensAfter"]?.intValue == 8000)
+        precondition(projectedMarkers[1].payload?["result"] == nil)
+        let markerError = projectedMarkers[1].payload?["error"]
+        precondition(markerError?["code"]?.stringValue == "compaction_failed")
+        precondition(markerError?["message"]?.stringValue == "上下文未压缩")
+        precondition(markerError?["status_code"]?.intValue == 500)
+        precondition(markerError?["request_id"]?.stringValue == "req-29")
+        precondition(markerError?["provider_error_code"]?.stringValue == "provider_overloaded")
+        precondition(markerError?["retryable"]?.boolValue == false)
+
+        guard case let .turn(projectedTurn) = transcript.items[0] else {
+            preconditionFailure("Expected projected turn")
+        }
+        let toolFrame = projectedTurn.steps.flatMap(\.frames).first { $0.frameId == "tool-error" }
+        precondition(toolFrame?.error == "上下文未压缩", "TranscriptFrame must retain object error message")
+
+        let entries = ConversationBuilder.build(transcript)
+        let compactions = entries.compactMap { entry -> CompactionEntry? in
+            guard case let .compaction(compaction) = entry.kind else { return nil }
+            return compaction
+        }
+        precondition(compactions.count == 3)
+        let compactionsByID = Dictionary(uniqueKeysWithValues: compactions.map { ($0.id, $0) })
+        precondition(compactionsByID["compact-ok"]?.failed == false)
+        precondition(compactionsByID["compact-ok"]?.tokensBefore == 20000)
+        precondition(compactionsByID["compact-ok"]?.tokensAfter == 8000)
+        precondition(compactionsByID["compact-ok"]?.summary == "ok")
+        precondition(compactionsByID["compact-failed"]?.failed == true)
+        precondition(compactionsByID["compact-failed"]?.errorMessage == "上下文未压缩")
+        precondition(compactionsByID["compact-failed"]?.tokensBefore == nil)
+        precondition(compactionsByID["compact-failed"]?.tokensAfter == nil)
+        precondition(compactionsByID["compact-failed"]?.summary == nil)
+        precondition(compactionsByID["compact-legacy"]?.failed == false)
+        precondition(compactionsByID["compact-legacy"]?.summary == "legacy")
+        var cache = ConversationProjectionCache()
+        precondition(cache.build(from: transcript, timing: [:]) == entries)
+
+        // WS 首包 turns 与 REST 使用同一页面形状，也必须整帧解码并投影失败态。
+        let turnsEvent = try decode(ConversationWireEvent.self, from: """
+        {"type":"turns","turns":[\(turnJSON)],"has_more":false}
+        """)
+        guard case let .turns(wsPage) = turnsEvent else {
+            preconditionFailure("Expected WS turns event")
+        }
+        precondition(wsPage.turns[0].items?[1].error?.providerErrorCode == "provider_overloaded")
+        var wsConversation = ConversationState()
+        _ = wsConversation.apply(turnsEvent)
+        precondition(markers(in: wsConversation.transcriptState).map { $0.payload?["phase"]?.stringValue } == ["completed", "failed", "completed"])
+
+        // item.started / ended / updated 都要接收对象型 error，且增量 reducer 最终保持失败压缩。
+        var itemConversation = ConversationState(page: ConversationPage(
+            turns: [ConversationTurn(skeleton: "turn-compaction")], hasMore: false
+        ))
+        let startedEvent = try decode(ConversationWireEvent.self, from: #"{"type":"item.started","turn_id":"turn-compaction","item":\#(failedItem)}"#)
+        guard case let .itemStarted(_, startedItem) = startedEvent else {
+            preconditionFailure("Expected item.started")
+        }
+        precondition(startedItem.error?.message == "上下文未压缩")
+        _ = itemConversation.apply(startedEvent)
+
+        let endedEvent = try decode(ConversationWireEvent.self, from: #"{"type":"item.ended","turn_id":"turn-compaction","item":\#(failedItem)}"#)
+        guard case let .itemEnded(_, endedItem) = endedEvent else {
+            preconditionFailure("Expected item.ended")
+        }
+        precondition(endedItem.error?.requestID == "req-29")
+        _ = itemConversation.apply(endedEvent)
+
+        let updatedEvent = try decode(ConversationWireEvent.self, from: #"{"type":"item.updated","turn_id":"turn-compaction","item_id":"compact-failed","set":{"outcome":"failed","error":\#(objectError)}}"#)
+        guard case let .itemUpdated(_, _, patch) = updatedEvent else {
+            preconditionFailure("Expected item.updated")
+        }
+        precondition(patch.error?.code == "compaction_failed")
+        precondition(patch.error?.statusCode == 500)
+        precondition(patch.error?.providerErrorCode == "provider_overloaded")
+        _ = itemConversation.apply(updatedEvent)
+        let incrementalMarkers = markers(in: itemConversation.transcriptState)
+        precondition(incrementalMarkers.count == 1)
+        precondition(incrementalMarkers[0].payload?["phase"]?.stringValue == "failed")
+        precondition(incrementalMarkers[0].payload?["error"]?["message"]?.stringValue == "上下文未压缩")
+
+        let legacyPatchEvent = try decode(ConversationWireEvent.self, from: #"{"type":"item.updated","turn_id":"turn-compaction","item_id":"compact-failed","set":{"error":"legacy patch error"}}"#)
+        guard case let .itemUpdated(_, _, legacyPatch) = legacyPatchEvent else {
+            preconditionFailure("Expected legacy item.updated")
+        }
+        precondition(legacyPatch.error?.message == "legacy patch error" && legacyPatch.error?.code == nil)
+    }
+
+    // MARK: - 4. ConversationProjectionCache 与全量 ConversationBuilder.build 完全一致
 
     @MainActor
     static func checkProjectionCacheParity() throws {
@@ -161,7 +291,7 @@ struct StreamingChecks {
         precondition(cache.build(from: transcript, timing: timing) == ConversationBuilder.build(transcript, timing: timing))
     }
 
-    // MARK: - 4. StreamPacer 字形簇安全、平滑缓出、Reduce Motion 与结构合帧
+    // MARK: - 5. StreamPacer 字形簇安全、平滑缓出、Reduce Motion 与结构合帧
 
     @MainActor
     static func checkStreamPacerSmoothRevealAndFlush() {
@@ -216,7 +346,7 @@ struct StreamingChecks {
         precondition(store.activeBlockID == nil && store.text.isEmpty && !pacer.hasPendingWork)
     }
 
-    // MARK: - 5. 高频流式性能基准（2000 个 delta + 30 轮历史）
+    // MARK: - 6. 高频流式性能基准（2000 个 delta + 30 轮历史）
 
     static func checkBenchmark() throws {
         let turnsJSON = (1...30).map { i in

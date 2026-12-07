@@ -22,17 +22,48 @@ struct ConversationPage: Decodable, Sendable {
 }
 
 struct ConversationError: Decodable, Sendable {
-    let code: String
+    var code: String?
     let message: String
     var name: String?
     var statusCode: Int?
     var requestID: String?
+    var providerErrorCode: String?
     var retryable: Bool?
 
     enum CodingKeys: String, CodingKey {
         case code, message, name, retryable
         case statusCode = "status_code"
         case requestID = "request_id"
+        case providerErrorCode = "provider_error_code"
+    }
+
+    init(from decoder: any Decoder) throws {
+        // 2.9 的失败压缩 item 使用结构化错误；旧版 item.error 是字符串。
+        let single = try decoder.singleValueContainer()
+        if let legacyMessage = try? single.decode(String.self) {
+            code = nil
+            message = legacyMessage
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try c.decode(String.self, forKey: .code)
+        message = try c.decode(String.self, forKey: .message)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        statusCode = try c.decodeIfPresent(Int.self, forKey: .statusCode)
+        requestID = try c.decodeIfPresent(String.self, forKey: .requestID)
+        providerErrorCode = try c.decodeIfPresent(String.self, forKey: .providerErrorCode)
+        retryable = try c.decodeIfPresent(Bool.self, forKey: .retryable)
+    }
+
+    var transcriptValue: JSONValue {
+        var value: [String: JSONValue] = ["message": .string(message)]
+        if let code { value["code"] = .string(code) }
+        if let name { value["name"] = .string(name) }
+        if let statusCode { value["status_code"] = .number(Double(statusCode)) }
+        if let requestID { value["request_id"] = .string(requestID) }
+        if let providerErrorCode { value["provider_error_code"] = .string(providerErrorCode) }
+        if let retryable { value["retryable"] = .bool(retryable) }
+        return .object(value)
     }
 }
 
@@ -147,7 +178,7 @@ struct ConversationItem: Decodable, Sendable {
     var inputText: String?
     var display: JSONValue?
     var output: JSONValue?
-    var error: String?
+    var error: ConversationError?
     var taskID: String?
     var interactionID: String?
     var agentRefs: JSONValue?
@@ -222,7 +253,7 @@ struct ConversationItemPatch: Decodable, Sendable {
     var inputText: String?
     var display: JSONValue?
     var output: JSONValue?
-    var error: String?
+    var error: ConversationError?
     var taskID: String?
     var interactionID: String?
     var agentRefs: JSONValue?
@@ -634,18 +665,24 @@ struct ConversationState: Sendable {
                 }
             }
             if item.type == "system", item.kind == "compaction" {
+                let failed = item.outcome == "failed"
+                var payload: [String: JSONValue] = [
+                    "phase": .string(failed ? "failed" : "completed"),
+                    "trigger": .string(item.trigger ?? "auto"),
+                ]
+                if failed {
+                    payload["error"] = item.error?.transcriptValue ?? .null
+                } else {
+                    payload["result"] = .object([
+                        "tokensBefore": item.tokensBefore.map(JSONValue.number) ?? .null,
+                        "tokensAfter": item.tokensAfter.map(JSONValue.number) ?? .null,
+                        "summary": .string(item.summary ?? ""),
+                    ])
+                }
                 markers.append(.marker(TranscriptMarker(
                     markerId: item.itemID,
                     marker: "compaction",
-                    payload: .object([
-                        "phase": .string("completed"),
-                        "trigger": .string(item.trigger ?? "auto"),
-                        "result": .object([
-                            "tokensBefore": item.tokensBefore.map(JSONValue.number) ?? .null,
-                            "tokensAfter": item.tokensAfter.map(JSONValue.number) ?? .null,
-                            "summary": .string(item.summary ?? ""),
-                        ]),
-                    ]),
+                    payload: .object(payload),
                     at: item.createdAt
                 )))
                 continue
@@ -731,7 +768,7 @@ struct ConversationState: Sendable {
             input: input,
             output: item.output,
             display: item.display,
-            error: item.error,
+            error: item.error?.message,
             inputText: item.inputText,
             progress: nil,
             approvalId: item.interactionID,
