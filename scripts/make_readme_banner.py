@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""生成 GitHub README 头图（浅色 + 深色双主题，2400×840）。
+"""生成 GitHub README 头图（中/英 × 浅/深色，2400×840）。
 
 用法：python3 scripts/make_readme_banner.py [输出目录]
-默认输出到 assets/banner-light.png 与 assets/banner-dark.png。
+默认输出到 assets/banner-en-{light,dark}.png 与 assets/banner-{light,dark}.png。
 
 依赖仓库内已有的 App Store 成品图（marketing/appstore/iphone-1.png 与 duo-inner-1.png）
 中提取纯屏幕内容，并复用 App 内统一的 KimiFace 几何与 SF Pro / PingFang 排版。
@@ -199,7 +199,7 @@ def draw_rounded_rect_aa(size, box, radius, fill=None, outline=None, width=2):
     return layer.resize(size, Image.LANCZOS)
 
 
-def render_banner(dark: bool) -> Image.Image:
+def render_banner(dark: bool, lang: str = "zh") -> Image.Image:
     if dark:
         canvas = diagonal_gradient((W, H), (11, 16, 32), (14, 22, 43), (9, 14, 26))
         canvas.alpha_composite(radial_glow((W, H), (1760, 440), 760, 520, (26, 136, 255), 58))
@@ -246,12 +246,17 @@ def render_banner(dark: bool) -> Image.Image:
     left = 148
     mark = make_kimiface(unit=5.8, face_color=face_blue, eye_color=(255, 255, 255))
     word_font = sf(144, 780)
-    sub_font = pingfang(42, PF_MEDIUM)
+    if lang == "en":
+        subtitle = "Native iOS Remote Control for Kimi Code"
+        sub_font = sf(40, 500)
+    else:
+        subtitle = "Kimi Code 原生 iOS 远程控制客户端"
+        sub_font = pingfang(42, PF_MEDIUM)
 
     gap1, gap2 = 48, 30
     wb = word_font.getbbox("Moon Code", anchor="ls")
     word_h = wb[3] - wb[1]
-    sb = sub_font.getbbox("Kimi Code 原生 iOS 远程控制客户端", anchor="lt")
+    sb = sub_font.getbbox(subtitle, anchor="lt")
     sub_h = sb[3] - sb[1]
 
     total_h = mark.height + gap1 + word_h + gap2 + sub_h
@@ -280,7 +285,7 @@ def render_banner(dark: bool) -> Image.Image:
     y += wb[3] + gap2
 
     # 3) 一句话定位
-    draw.text((left, y), "Kimi Code 原生 iOS 远程控制客户端", font=sub_font, fill=sub_color, anchor="lt")
+    draw.text((left, y), subtitle, font=sub_font, fill=sub_color, anchor="lt")
 
     # ── 整体圆角裁剪 + 细微内描边 ──
     ss = 2
@@ -303,9 +308,15 @@ def render_banner(dark: bool) -> Image.Image:
 def main():
     out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "assets"
     out_dir.mkdir(parents=True, exist_ok=True)
-    for name, dark in [("banner-light.png", False), ("banner-dark.png", True)]:
+    variants = [
+        ("banner-en-light.png", False, "en"),
+        ("banner-en-dark.png", True, "en"),
+        ("banner-light.png", False, "zh"),
+        ("banner-dark.png", True, "zh"),
+    ]
+    for name, dark, lang in variants:
         path = out_dir / name
-        render_banner(dark).save(path, optimize=True)
+        render_banner(dark, lang).save(path, optimize=True)
         print("wrote", path, f"({path.stat().st_size // 1024} KB)")
 
 
