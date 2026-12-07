@@ -1,6 +1,6 @@
 {
-  "enabled": false,
-  "version": "",
-  "submit_for_review": true,
-  "release_notes": ""
+  "enabled": true,
+  "version": "1.11",
+  "submit_for_review": false,
+  "release_notes": "1. 全新适配 iPhone Duo 折叠屏，支持内外屏无缝切换、展开双栏布局与液态玻璃顶栏交互\n2. 适配最新 Kimi Code（2026年12月8日及之前版本），修复上下文压缩失败时对话无法显示及状态提示问题\n3. 优化侧栏排版与多处交互细节"
 }
