@@ -409,8 +409,8 @@ struct ConversationProjectionCache {
             let itemTimings = Self.timings(for: item, from: timing)
             let trigger: String? = if case let .marker(marker) = item,
                                       marker.marker == "compaction",
-                                      marker.payload?["phase"]?.stringValue == "completed"
-                                      || marker.payload?["phase"]?.stringValue == "failed" {
+                                      let phase = marker.payload?["phase"]?.stringValue,
+                                      phase == "completed" || phase == "failed" {
                 ConversationBuilder.compactionTrigger(before: position, in: state.items)
             } else {
                 nil

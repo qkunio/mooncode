@@ -46,7 +46,7 @@ struct ConversationError: Decodable, Sendable {
             return
         }
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        code = try c.decode(String.self, forKey: .code)
+        code = try c.decodeIfPresent(String.self, forKey: .code)
         message = try c.decode(String.self, forKey: .message)
         name = try c.decodeIfPresent(String.self, forKey: .name)
         statusCode = try c.decodeIfPresent(Int.self, forKey: .statusCode)
@@ -665,6 +665,7 @@ struct ConversationState: Sendable {
                 }
             }
             if item.type == "system", item.kind == "compaction" {
+                guard item.status != "running", item.outcome != "interrupted" else { continue }
                 let failed = item.outcome == "failed"
                 var payload: [String: JSONValue] = [
                     "phase": .string(failed ? "failed" : "completed"),

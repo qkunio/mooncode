@@ -244,6 +244,22 @@ struct StreamingChecks {
             preconditionFailure("Expected legacy item.updated")
         }
         precondition(legacyPatch.error?.message == "legacy patch error" && legacyPatch.error?.code == nil)
+
+        // 缺 code 的结构化 error 对象也能容错解码；running / interrupted 压缩项不应误生成 completed marker。
+        let partialErrorEvent = try decode(ConversationWireEvent.self, from: #"{"type":"item.updated","turn_id":"turn-compaction","item_id":"compact-failed","set":{"error":{"message":"partial object error"}}}"#)
+        guard case let .itemUpdated(_, _, partialPatch) = partialErrorEvent else {
+            preconditionFailure("Expected partial error item.updated")
+        }
+        precondition(partialPatch.error?.code == nil && partialPatch.error?.message == "partial object error")
+
+        let nonCompletedTurn = """
+        {"turns":[{"turn_id":"turn-non-completed","ordinal":2,"kind":"system","status":"ended","outcome":"completed","started_at":"2026-12-07T01:01:00Z","steps":[],"items":[
+          {"type":"system","item_id":"compact-running","status":"running","created_at":"2026-12-07T01:01:01Z","kind":"compaction","trigger":"auto"},
+          {"type":"system","item_id":"compact-interrupted","status":"ended","outcome":"interrupted","created_at":"2026-12-07T01:01:02Z","kind":"compaction","trigger":"manual"}
+        ]}],"has_more":false}
+        """
+        let nonCompletedPage = try decode(ConversationPage.self, from: nonCompletedTurn)
+        precondition(markers(in: ConversationState(page: nonCompletedPage).transcriptState).isEmpty)
     }
 
     // MARK: - 4. ConversationProjectionCache 与全量 ConversationBuilder.build 完全一致

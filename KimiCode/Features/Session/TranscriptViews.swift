@@ -1558,26 +1558,31 @@ private struct CompactionDivider: View, Equatable {
     }
 
     var body: some View {
-        LabeledDivider {
-            if entry.summary?.isEmpty == false {
-                Button {
-                    isShowingSummary = true
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(title)
-                        Text("查看摘要").foregroundStyle(Palette.kimi)
+        VStack(spacing: 4) {
+            LabeledDivider {
+                if !entry.failed, entry.summary?.isEmpty == false {
+                    Button {
+                        isShowingSummary = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(title)
+                            Text("查看摘要").foregroundStyle(Palette.kimi)
+                        }
                     }
-                }
-                .buttonStyle(.plain)
-            } else if entry.failed {
-                HStack(spacing: 8) {
+                    .buttonStyle(.plain)
+                } else if entry.failed {
                     Text(title).foregroundStyle(Palette.danger)
-                    if let errorMessage = entry.errorMessage, !errorMessage.isEmpty {
-                        Text(errorMessage)
-                    }
+                } else {
+                    Text(title)
                 }
-            } else {
-                Text(title)
+            }
+            if entry.failed, let errorMessage = entry.errorMessage, !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12)
             }
         }
         .padding(.top, 2)
