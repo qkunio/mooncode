@@ -5,13 +5,11 @@ import SwiftUI
 struct SessionInfoButton: View {
     let chat: ChatModel
 
-    @Environment(AppModel.self) private var app
     @State private var isPresented = false
 
     var body: some View {
         Button {
             isPresented = true
-            Task { await app.refreshUsage() }
         } label: {
             // 不用 Label：工具栏遇到非图片的图标会改显示标题文字。
             ContextRingGauge(ratio: contextRatio(of: chat), lineWidth: 3)
@@ -19,7 +17,7 @@ struct SessionInfoButton: View {
         }
         .accessibilityLabel("上下文已使用 \(contextRatio(of: chat).formatted(.percent.precision(.fractionLength(0))))")
         .sheet(isPresented: $isPresented) {
-            UsageSheet(chat: chat, usage: app.usage)
+            UsageSheet(chat: chat)
         }
     }
 }
@@ -45,18 +43,22 @@ struct SessionInfoButton: View {
 ///   └──────────────────────────────┘
 private struct UsageSheet: View {
     let chat: ChatModel
-    let usage: PlanUsage?
+
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     contextSection
-                    planSections
+                    PlanUsageSections()
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
+            }
+            .refreshable {
+                await app.refreshUsage()
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("用量")
@@ -66,6 +68,9 @@ private struct UsageSheet: View {
                     SheetCloseButton()
                 }
             }
+        }
+        .task(id: app.endpoint?.deviceID) {
+            await app.refreshUsage()
         }
         .presentationDetents([.medium, .large])
         .presentationBackground(Color(.systemGroupedBackground))
@@ -89,27 +94,70 @@ private struct UsageSheet: View {
         return "\(Self.tokens(used)) / \(Self.tokens(max)) tokens"
     }
 
-    @ViewBuilder
-    private var planSections: some View {
-        if let rows = usage?.rows, !rows.isEmpty {
+    /// 97.2K / 262K 这种写法，不用中文的「万」。
+    private static func tokens(_ value: Int) -> String {
+        value.formatted(.number.notation(.compactName).precision(.significantDigits(1 ... 3)).locale(Locale(identifier: "en_US")))
+    }
+}
+
+/// 套餐使用限额卡片列表（按 5 小时 → 每周 → 每月 顺序），供「用量」弹窗与个人页二级页面复用。
+struct PlanUsageSections: View {
+    var showsFallbackHeader = true
+
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let rows = app.usage?.rows, !rows.isEmpty {
             ForEach(rows) { row in
-                let used = 1 - row.remainingRatio
-                UsageSection(title: "\(row.title)使用限额") {
+                UsageSection(title: row.limitTitle) {
                     UsageCard(
                         title: "所有模型",
-                        value: "已使用 \(used.formatted(.percent.precision(.fractionLength(0))))",
-                        ratio: used,
-                        tint: Self.usedTint(used),
-                        caption: row.resetAt.flatMap(Self.resetCaption)
+                        value: row.usedPercentText,
+                        ratio: row.usedRatio,
+                        tint: UsageBar.usedTint(for: row.usedRatio),
+                        caption: row.resetCaption()
                     )
                 }
             }
-        } else if usage == nil {
+        } else if app.client == nil {
+            fallbackCard {
+                Text("连接设备后可查看")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(20)
+                    .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 24))
+            }
+        } else if app.usageState == .failed {
+            fallbackCard {
+                Button {
+                    Task { await app.refreshUsage() }
+                } label: {
+                    HStack(spacing: 12) {
+                        Text("读取失败")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        HStack(spacing: 4) {
+                            Text("重试")
+                            MoonIcon("mc-refresh", size: 14)
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.kimi)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(20)
+                    .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 24))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        } else if app.usage == nil {
             ProgressView()
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
         } else {
-            UsageSection(title: "套餐用量") {
+            fallbackCard {
                 Text("暂无用量数据")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -120,34 +168,15 @@ private struct UsageSheet: View {
         }
     }
 
-    /// 用得越多越醒目。
-    private static func usedTint(_ ratio: Double) -> Color {
-        switch ratio {
-        case 0.9...: .red
-        case 0.7...: .orange
-        default: Palette.kimi
-        }
-    }
-
-    /// 「21小时59分钟后重置」「6天3小时后重置」「12分钟后重置」。
-    private static func resetCaption(_ date: Date) -> String? {
-        let minutes = Int(date.timeIntervalSinceNow / 60)
-        guard minutes >= 0 else { return nil }
-        let days = minutes / 1440, hours = minutes % 1440 / 60, mins = minutes % 60
-        let text: String
-        if days > 0 {
-            text = hours > 0 ? "\(days)天\(hours)小时" : "\(days)天"
-        } else if hours > 0 {
-            text = "\(hours)小时\(mins)分钟"
+    @ViewBuilder
+    private func fallbackCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if showsFallbackHeader {
+            UsageSection(title: "套餐用量") {
+                content()
+            }
         } else {
-            text = "\(max(mins, 1))分钟"
+            content()
         }
-        return "\(text)后重置"
-    }
-
-    /// 97.2K / 262K 这种写法，不用中文的「万」。
-    private static func tokens(_ value: Int) -> String {
-        value.formatted(.number.notation(.compactName).precision(.significantDigits(1 ... 3)).locale(Locale(identifier: "en_US")))
     }
 }
 
@@ -201,9 +230,19 @@ private struct UsageCard: View {
 }
 
 /// 横条：浅色同色系轨道，上面按占比填深色。
-private struct UsageBar: View {
+struct UsageBar: View {
     let ratio: Double
     let tint: Color
+    var height: CGFloat = 10
+
+    /// 用得越多越醒目。
+    static func usedTint(for ratio: Double) -> Color {
+        switch ratio {
+        case 0.9...: .red
+        case 0.7...: .orange
+        default: Palette.kimi
+        }
+    }
 
     var body: some View {
         Capsule()
@@ -218,7 +257,7 @@ private struct UsageBar: View {
                     }
                 }
             }
-            .frame(height: 10)
+            .frame(height: height)
             .animation(.snappy, value: ratio)
     }
 }

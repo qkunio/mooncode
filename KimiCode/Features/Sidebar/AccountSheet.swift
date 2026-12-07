@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 全屏个人入口：账号、默认模型 / 强度 / 权限、设备显示偏好和退出登录。
+/// 全屏个人入口：账号、查看用量、默认模型 / 强度 / 权限、设备显示偏好和退出登录。
 struct AccountSheet: View {
     @Binding var showsDevicesInSidebar: Bool
 
@@ -17,6 +17,7 @@ struct AccountSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         profile
+                        usageEntryCard
                         defaultSettings
                         devicesCard
 
@@ -48,7 +49,9 @@ struct AccountSheet: View {
                 }
             }
         }
-        .task { await app.reloadModels() }
+        .task(id: app.endpoint?.deviceID) {
+            await app.reloadModels()
+        }
         .task(id: showsDevicesInSidebar) {
             guard !showsDevicesInSidebar else {
                 showsOfflineDevices = false
@@ -125,6 +128,26 @@ struct AccountSheet: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
+        }
+    }
+
+    private var usageEntryCard: some View {
+        card {
+            NavigationLink {
+                PlanUsageView()
+            } label: {
+                HStack(spacing: 12) {
+                    Text("查看用量")
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    MoonIcon("mc-chevron-right", size: 12)
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(minHeight: 32)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -461,6 +484,31 @@ struct AccountSheet: View {
     }
 }
 
+
+private struct PlanUsageView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                PlanUsageSections(showsFallbackHeader: false)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .refreshable {
+            await app.refreshUsage()
+        }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .navigationTitle("套餐用量")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: app.endpoint?.deviceID) {
+            await app.refreshUsage()
+        }
+    }
+}
 
 private struct DefaultThinkingList: View {
     let model: ModelInfo

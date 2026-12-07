@@ -18,8 +18,17 @@ final class AppModel {
     private(set) var sessions: [SessionSummary] = []
     @ObservationIgnored private var sessionPool = SessionListPool()
     private(set) var user: KimiUser?
-    /// 订阅剩余用量，打开会话右上角 ⋯ 时刷新。
+    enum UsageLoadState: Equatable, Sendable {
+        case idle
+        case loading
+        case loaded
+        case failed
+    }
+
+    /// 订阅使用限额，打开用量面板或个人页时刷新。
     private(set) var usage: PlanUsage?
+    private(set) var usageState: UsageLoadState = .idle
+    @ObservationIgnored private var usageRequestID = 0
 
     // composer 用
     private(set) var models: [ModelInfo] = []
@@ -150,6 +159,8 @@ final class AppModel {
         defaultThinking = nil
         defaultPermissionMode = nil
         usage = nil
+        usageState = .idle
+        usageRequestID += 1
         endpoint = .remote(deviceID: device.deviceID, name: device.shortName)
         reachability = DeviceReachability()
         // 体验模式不覆盖记住的设备：退出体验、真正登录后还要回到上次那台。
@@ -291,8 +302,23 @@ final class AppModel {
     }
 
     func refreshUsage() async {
-        guard let client else { return }
-        if let value = try? await client.usage() { usage = value }
+        guard let client, let expectedDeviceID = endpoint?.deviceID else { return }
+        usageRequestID += 1
+        let requestID = usageRequestID
+        usageState = .loading
+        do {
+            let value = try await client.usage()
+            guard endpoint?.deviceID == expectedDeviceID, usageRequestID == requestID else { return }
+            usage = value
+            usageState = .loaded
+        } catch {
+            guard endpoint?.deviceID == expectedDeviceID, usageRequestID == requestID else { return }
+            if Task.isCancelled || KapError.isCancellation(error) {
+                usageState = usage == nil ? .idle : .loaded
+                return
+            }
+            usageState = usage == nil ? .failed : .loaded
+        }
     }
 
     // MARK: 侧栏分组
@@ -434,6 +460,8 @@ final class AppModel {
         syncSessions()
         user = nil
         usage = nil
+        usageState = .idle
+        usageRequestID += 1
         models = []
         defaultModelID = nil
         defaultThinking = nil

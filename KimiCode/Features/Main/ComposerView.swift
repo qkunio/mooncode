@@ -15,7 +15,11 @@ struct ComposerView: View {
     @Environment(AppModel.self) private var app
     @FocusState private var isFocused: Bool
     @State private var inputCardHeight: CGFloat = 96
-    @State private var modelPanelHeight: CGFloat = 480
+    @State private var modelPanelHeight: CGFloat = 440
+    @State private var modelPanelPreviousHeight: CGFloat?
+    @State private var modelPanelDetent: PresentationDetent = .height(440)
+    @State private var modelPanelHeightTask: Task<Void, Never>?
+    @State private var isModelPanelExpanded = false
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var isPickingPhotos = false
     @State private var isPickingFiles = false
@@ -92,6 +96,11 @@ struct ComposerView: View {
             inputCardHeight = height
         }
         .sheet(item: $activePanel, onDismiss: {
+            modelPanelHeightTask?.cancel()
+            modelPanelHeightTask = nil
+            modelPanelPreviousHeight = nil
+            isModelPanelExpanded = false
+            modelPanelDetent = .height(max(modelPanelHeight, 220))
             guard let source = pendingAttachment else { return }
             pendingAttachment = nil
             switch source {
@@ -108,9 +117,27 @@ struct ComposerView: View {
                     applyModel: { model, effort in Task { await chat.setModel(model, effort: effort) } },
                     applyEffort: { model, effort in Task { await chat.setModel(model, effort: effort) } },
                     onProvidersChanged: { await app.reloadModels() },
-                    onHeight: { modelPanelHeight = $0 }
+                    isExpanded: $isModelPanelExpanded,
+                    onHeight: { height, animated in
+                        updateModelPanelHeight(to: height, animated: animated)
+                    }
                 )
-                .presentationDetents([.height(modelPanelHeight)])
+                .presentationDetents(modelPanelDetents, selection: $modelPanelDetent)
+                .onChange(of: isModelPanelExpanded) { _, expanded in
+                    if expanded {
+                        modelPanelHeightTask?.cancel()
+                        modelPanelPreviousHeight = nil
+                        modelPanelDetent = .large
+                    } else if modelPanelDetent == .large {
+                        modelPanelDetent = .height(max(modelPanelHeight, 220))
+                    }
+                }
+                .onChange(of: modelPanelDetent) { _, detent in
+                    let expanded = (detent == .large)
+                    if isModelPanelExpanded != expanded {
+                        isModelPanelExpanded = expanded
+                    }
+                }
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(32)
                 .presentationBackground(Color(.systemGroupedBackground))
@@ -198,10 +225,12 @@ struct ComposerView: View {
         .accessibilityLabel("权限：\(chat.config.permission.title)")
     }
 
-    /// 「模型名 High」一个按钮：点开模型面板（当前模型 + 思考强度）。
+    /// 「模型名 High」一个按钮：点开三排横向选择滑动圈面板（模型 / 思考强度 / 供应商）。
     private var modelMenu: some View {
         Button {
             isFocused = false
+            modelPanelPreviousHeight = nil
+            modelPanelDetent = .height(max(modelPanelHeight, 220))
             activePanel = .model
         } label: {
             // 强度保留完整宽度，空间不足时只截断模型名；沿用原来的字号、颜色和间隔。
@@ -221,6 +250,42 @@ struct ComposerView: View {
             .frame(height: 34)
         }
         .tint(.primary)
+    }
+
+    private var modelPanelDetents: Set<PresentationDetent> {
+        var set: Set<PresentationDetent> = [.height(max(modelPanelHeight, 220)), .large]
+        if let previous = modelPanelPreviousHeight {
+            set.insert(.height(max(previous, 220)))
+        }
+        return set
+    }
+
+    /// 让 `UISheetPresentationController` 走原生高低弹簧动画：
+    /// 先把旧高度与新高度同时放进 detents 集合，下一帧再切 selection 到新高度，动画结束后清理旧高度。
+    private func updateModelPanelHeight(to rawHeight: CGFloat, animated: Bool) {
+        let target = max(rawHeight.rounded(), 220)
+        guard abs(modelPanelHeight - target) > 1 else { return }
+        modelPanelHeightTask?.cancel()
+        if !animated || isModelPanelExpanded {
+            modelPanelPreviousHeight = nil
+            modelPanelHeight = target
+            if !isModelPanelExpanded {
+                modelPanelDetent = .height(target)
+            }
+            return
+        }
+        let previous = modelPanelHeight
+        modelPanelPreviousHeight = previous
+        modelPanelHeight = target
+        modelPanelDetent = .height(previous)
+        modelPanelHeightTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(30))
+            guard !Task.isCancelled, !isModelPanelExpanded else { return }
+            modelPanelDetent = .height(target)
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            modelPanelPreviousHeight = nil
+        }
     }
 
     private var attachmentPanel: some View {

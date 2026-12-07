@@ -902,6 +902,82 @@ struct ModelList: Decodable, Sendable {
     let items: [ModelInfo]
 }
 
+/// 模型面板的供应商分组与切换目标解析逻辑。
+enum ModelCatalog {
+    struct ProviderGroup: Identifiable, Equatable, Sendable {
+        let id: String
+        let label: String
+        let models: [ModelInfo]
+    }
+
+    /// 按 provider 分组并保留原顺序（Kimi 订阅组排最前）。
+    static func groups(from models: [ModelInfo]) -> [ProviderGroup] {
+        var result: [ProviderGroup] = []
+        for model in models {
+            if let index = result.firstIndex(where: { $0.id == model.provider }) {
+                let existing = result[index]
+                result[index] = ProviderGroup(
+                    id: existing.id,
+                    label: existing.label,
+                    models: existing.models + [model]
+                )
+            } else {
+                result.append(ProviderGroup(id: model.provider, label: model.providerLabel, models: [model]))
+            }
+        }
+        return result
+    }
+
+    /// 解析当前选中模型所属的供应商分组；缺失时回退第一组。
+    static func activeGroup(
+        in groups: [ProviderGroup],
+        selectedModelID: String?
+    ) -> ProviderGroup? {
+        if let selectedModelID,
+           let match = groups.first(where: { $0.models.contains { $0.model == selectedModelID } }) {
+            return match
+        }
+        return groups.first
+    }
+
+    /// 切换供应商时选择该供应商下要落点的模型：优先恢复上次选过的模型，否则取该组第一个。
+    static func targetModel(
+        in group: ProviderGroup,
+        rememberedModelID: String?
+    ) -> ModelInfo? {
+        if let rememberedModelID,
+           let remembered = group.models.first(where: { $0.model == rememberedModelID }) {
+            return remembered
+        }
+        return group.models.first
+    }
+
+    /// 跨全部供应商按模型显示名、模型 ID 或供应商名检索；当前供应商的匹配结果排最前。
+    static func search(
+        query: String,
+        in groups: [ProviderGroup],
+        prioritizingProviderID: String? = nil
+    ) -> [ProviderGroup] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return groups }
+        let matched: [ProviderGroup] = groups.compactMap { group in
+            let providerMatches = group.label.localizedCaseInsensitiveContains(trimmed)
+                || group.id.localizedCaseInsensitiveContains(trimmed)
+            let items = providerMatches
+                ? group.models
+                : group.models.filter {
+                    $0.name.localizedCaseInsensitiveContains(trimmed)
+                        || $0.model.localizedCaseInsensitiveContains(trimmed)
+                }
+            guard !items.isEmpty else { return nil }
+            return ProviderGroup(id: group.id, label: group.label, models: items)
+        }
+        guard let prioritizingProviderID else { return matched }
+        return matched.filter { $0.id == prioritizingProviderID }
+            + matched.filter { $0.id != prioritizingProviderID }
+    }
+}
+
 /// `GET /config` 里只取新会话默认值。整个 config 含 provider 配置，别整体解码/打日志。
 struct ServerConfigDefaults: Decodable, Sendable {
     let defaultModel: String?
@@ -1208,11 +1284,10 @@ struct KimiUser: Decodable, Sendable {
     var avatarURL: URL? { avatar.flatMap(URL.init(string:)) }
 }
 
-// MARK: - 订阅剩余用量（会话右上角 ⋯）
+// MARK: - 订阅使用限额（会话右上角上下文环 / 侧栏个人页）
 
 /// `GET /oauth/usage` → `{ kind, quota: { usages: { limit5h?, limit7d?, monthTotal?, monthCode? } } }`。
 /// 与官方网页端一致，按 limit5h → limit7d → monthTotal 的顺序展示存在的那几项。
-/// 界面显示的是**剩余**（1 - usedRatio）。
 struct PlanUsage: Decodable, Sendable {
     let quota: Quota?
 
@@ -1230,6 +1305,32 @@ struct PlanUsage: Decodable, Sendable {
         let title: String
         let remainingRatio: Double
         let resetAt: Date?
+
+        var usedRatio: Double { min(max(1 - remainingRatio, 0), 1) }
+
+        var limitTitle: String { "\(title)使用限额" }
+
+        var usedPercentText: String {
+            "已使用 \(usedRatio.formatted(.percent.precision(.fractionLength(0))))"
+        }
+
+        /// 「21小时59分钟后重置」「6天3小时后重置」「12分钟后重置」。
+        func resetCaption(now: Date = .now) -> String? {
+            guard let resetAt else { return nil }
+            let remaining = resetAt.timeIntervalSince(now)
+            guard remaining > 0 else { return nil }
+            let minutes = Int(remaining / 60)
+            let days = minutes / 1440, hours = minutes % 1440 / 60, mins = minutes % 60
+            let text: String
+            if days > 0 {
+                text = hours > 0 ? "\(days)天\(hours)小时" : "\(days)天"
+            } else if hours > 0 {
+                text = "\(hours)小时\(mins)分钟"
+            } else {
+                text = "\(max(mins, 1))分钟"
+            }
+            return "\(text)后重置"
+        }
     }
 
     var rows: [Row] {
