@@ -23,10 +23,10 @@ enum ProFeature: String, Identifiable, CaseIterable, Sendable {
 
     var subtitle: String {
         switch self {
-        case .voiceInput: "长按输入框即可说话，调用苹果原生语音识别实时转文字，上滑取消"
-        case .skills: "在 + 菜单或输入 / 时一键浏览并激活电脑端全部 Skills"
-        case .usageWidget: "主屏与锁屏小组件直看 5 小时 / 每周剩余额度与重置倒计时"
-        case .appIcons: "6 款专属配色图标随心切换，完整适配浅色、深色与色调模式"
+        case .voiceInput: "长按输入框说话，实时转成文字，上滑取消"
+        case .skills: "输入 / 或点 +，一键调用电脑端全部 Skills"
+        case .usageWidget: "主屏与锁屏直看剩余额度与重置倒计时"
+        case .appIcons: "6 款专属图标，适配浅色、深色与色调模式"
         }
     }
 
