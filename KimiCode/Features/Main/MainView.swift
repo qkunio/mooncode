@@ -68,6 +68,19 @@ struct MainView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
+        .overlay {
+            if model.voice.isCapturing {
+                VoiceCaptureOverlay(
+                    levels: model.voice.levels,
+                    partialText: model.voice.partialText,
+                    action: model.voice.releaseAction
+                )
+                .zIndex(10)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: model.voice.isCapturing)
+        .voiceStatusToast(Binding(get: { model.voice.notice }, set: { if $0 == nil { model.voice.clearNotice() } }))
     }
 
     /// 仅在 iPhone Duo 展开内屏（iPhone 形态 + 双维度 regular）时为 true；普通 iPhone 与 iPad 恒为 false。
@@ -212,10 +225,16 @@ struct MainView: View {
             .gesture(SidebarPanGesture(
                 isOpen: isSidebarOpen,
                 onChanged: { translation in
+                    guard !model.voice.isCapturing else { return }
                     isDraggingSidebar = true
                     dragTranslation = translation
                 },
                 onEnded: { translation, velocity in
+                    guard !model.voice.isCapturing else {
+                        isDraggingSidebar = false
+                        dragTranslation = 0
+                        return
+                    }
                     let projectedOffset = (isSidebarOpen ? sidebarWidth : 0)
                         + translation + velocity * 0.2
                     setSidebar(open: projectedOffset > sidebarWidth / 2, feedback: true)

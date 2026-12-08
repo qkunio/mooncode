@@ -1,11 +1,19 @@
 import Foundation
 import Observation
+import WidgetKit
 
 /// App 级状态：账号、当前设备、侧栏数据（文件夹/会话/用量）、主页正在看的对话。
 @MainActor
 @Observable
 final class AppModel {
     let auth = AuthStore()
+    let pro = ProStore()
+    let voice = VoiceInputController()
+
+    /// 由桌面小组件 `mooncode://usage` 唤起时直接弹出的套餐用量页。
+    var isPresentingUsageFromWidget = false
+    /// 个人面板是否正在展示（用于把 Pro 付费墙挂在当前顶层 sheet 宿主上，避免双 sheet 冲突）。
+    var isAccountSheetPresented = false
 
     // 设备
     private(set) var devices: [RemoteDevice] = []
@@ -122,6 +130,7 @@ final class AppModel {
             devices = DemoClient.devices
             isLoadingDevices = false
             hasLoadedDevices = true
+            syncWidgetSnapshot()
             return
         }
         guard auth.isSignedIn else { return }
@@ -137,6 +146,7 @@ final class AppModel {
                 return lhs.alias.localizedCaseInsensitiveCompare(rhs.alias) == .orderedAscending
             }
             clearError()
+            syncWidgetSnapshot()
         } catch {
             guard !Task.isCancelled, !KapError.isCancellation(error) else { return }
             if silent {
@@ -209,6 +219,8 @@ final class AppModel {
         guard endpoint?.deviceID == expectedDeviceID else { return }
         if let value = try? await user, endpoint?.deviceID == expectedDeviceID { self.user = value }
         reconcileDraft()
+        // 静默同步一次套餐用量供桌面小组件展示。
+        Task { await refreshUsage() }
     }
 
     /// 供应商改完后重拉模型列表和默认配置（composer / 模型面板跟着变）。
@@ -311,6 +323,7 @@ final class AppModel {
             guard endpoint?.deviceID == expectedDeviceID, usageRequestID == requestID else { return }
             usage = value
             usageState = .loaded
+            syncWidgetSnapshot()
         } catch {
             guard endpoint?.deviceID == expectedDeviceID, usageRequestID == requestID else { return }
             if Task.isCancelled || KapError.isCancellation(error) {
@@ -470,6 +483,47 @@ final class AppModel {
         isDemoMode = false
         clearError()
         auth.signOut()
+        syncWidgetSnapshot()
+    }
+
+    // MARK: 桌面小组件同步与 Deep Link
+
+    func syncWidgetSnapshot() {
+        let items = (usage?.rows ?? []).map { row in
+            WidgetUsageSnapshot.QuotaItem(
+                id: row.id,
+                title: row.title,
+                remainingRatio: row.remainingRatio,
+                resetAt: row.resetAt
+            )
+        }
+        let snapshot = WidgetUsageSnapshot(
+            isPro: pro.isPro,
+            isSignedIn: auth.isSignedIn || isDemoMode,
+            isDemoMode: isDemoMode,
+            accountName: user?.displayName,
+            onlineDeviceCount: onlineDevices.count,
+            totalDeviceCount: devices.count,
+            activeDeviceName: currentDevice?.shortName ?? onlineDevices.first?.shortName,
+            items: items,
+            updatedAt: .now
+        )
+        SharedUsageStore.save(snapshot)
+        WidgetCenter.shared.reloadTimelines(ofKind: SharedUsageStore.widgetKind)
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "mooncode" else { return }
+        switch url.host?.lowercased() {
+        case "pro":
+            pro.presentPaywall(for: .usageWidget)
+        case "usage":
+            if auth.isSignedIn || isDemoMode {
+                isPresentingUsageFromWidget = true
+            }
+        default:
+            break
+        }
     }
 
     func clearError() {

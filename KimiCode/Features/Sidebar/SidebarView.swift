@@ -113,6 +113,9 @@ struct SidebarView: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
+        .onChange(of: isShowingAccount) { _, presented in
+            app.isAccountSheetPresented = presented
+        }
         .task(id: shouldPollDevices) {
             guard shouldPollDevices else { return }
             let interval: Duration = isPersistent ? .seconds(20) : .seconds(3)

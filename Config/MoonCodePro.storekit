@@ -1,0 +1,128 @@
+{
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "zh_CN",
+        "policyText" : "",
+        "policyURL" : "https://github.com/qkunio/mooncode#隐私"
+      }
+    ]
+  },
+  "identifier" : "8F2A91B4",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6813777141",
+    "_developerTeamID" : "",
+    "_failTransactionsEnabled" : false,
+    "_lastSynchronizedDate" : 786800000.0,
+    "_locale" : "zh_CN",
+    "_renewalBillingIssuesEnabled" : false,
+    "_storefront" : "CHN",
+    "_storeKitErrors" : [
+
+    ],
+    "_timeRate" : 0
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "21509842",
+      "localizations" : [
+        {
+          "description" : "解锁 MoonCode 高级功能：长按语音输入、Skills 快捷导入、桌面用量小组件与多款精选图标。",
+          "displayName" : "MoonCode Pro",
+          "locale" : "zh_CN"
+        },
+        {
+          "description" : "Unlock MoonCode Pro: voice input, Skills picker, Kimi usage widgets, and alternate app icons.",
+          "displayName" : "MoonCode Pro",
+          "locale" : "en_US"
+        }
+      ],
+      "name" : "MoonCode Pro",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "18.00",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6740100101",
+          "introductoryOffer" : {
+            "displayPrice" : "6.00",
+            "internalID" : "6740100199",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "payAsYouGo",
+            "subscriptionPeriod" : "P1M"
+          },
+          "localizations" : [
+            {
+              "description" : "首月特惠 ¥6，次月起 ¥18/月，可随时取消。",
+              "displayName" : "MoonCode Pro 月度订阅",
+              "locale" : "zh_CN"
+            },
+            {
+              "description" : "First month ¥6, then ¥18/month. Cancel anytime.",
+              "displayName" : "MoonCode Pro Monthly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.qinkun.kimicode.pro.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "MoonCode Pro Monthly",
+          "subscriptionGroupID" : "21509842",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "68.00",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6740100102",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "包年仅 ¥68/年（折合 ¥5.67/月），解锁全部 Pro 权益。",
+              "displayName" : "MoonCode Pro 年度订阅",
+              "locale" : "zh_CN"
+            },
+            {
+              "description" : "Annual plan ¥68/year (~¥5.67/month). Unlock all Pro features.",
+              "displayName" : "MoonCode Pro Yearly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.qinkun.kimicode.pro.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "MoonCode Pro Yearly",
+          "subscriptionGroupID" : "21509842",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

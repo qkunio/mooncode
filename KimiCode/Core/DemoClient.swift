@@ -139,6 +139,24 @@ extension DemoClient: KapServicing {
         await backend.abort(deviceID: deviceID, sessionID: sessionID)
     }
 
+    func sessionSkills(_: String) async throws -> [SkillInfo] {
+        DemoData.skills
+    }
+
+    func workspaceSkills(_: String) async throws -> [SkillInfo] {
+        DemoData.skills
+    }
+
+    @discardableResult
+    func activateSkill(
+        _ name: String,
+        in sessionID: String,
+        args: String?,
+        attachments: [PromptBody.Part]
+    ) async throws -> SkillActivationResponse {
+        await backend.activateSkill(deviceID: deviceID, sessionID: sessionID, name: name, args: args, attachments: attachments)
+    }
+
     func pendingApprovals(_: String) async throws -> ApprovalList {
         ApprovalList(items: [])
     }
@@ -419,6 +437,24 @@ private actor DemoBackend {
         data.seq += 1
         state.data[sessionID] = data
         states[deviceID] = state
+    }
+
+    func activateSkill(
+        deviceID: String,
+        sessionID: String,
+        name: String,
+        args: String?,
+        attachments: [PromptBody.Part]
+    ) -> SkillActivationResponse {
+        let trimmedArgs = args?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let promptText = trimmedArgs.isEmpty ? "/\(name)" : "/\(name) \(trimmedArgs)"
+        let parts: [PromptBody.Part] = [.text(promptText)] + attachments
+        _ = sendPrompt(
+            deviceID: deviceID,
+            sessionID: sessionID,
+            body: PromptBody(content: parts, model: nil, thinking: nil, permissionMode: nil)
+        )
+        return SkillActivationResponse(activated: true, skillName: name)
     }
 
     func abort(deviceID: String, sessionID: String) {
@@ -851,11 +887,67 @@ private enum DemoData {
 }
 
 extension DemoData {
+    static let skills: [SkillInfo] = [
+        SkillInfo(
+            name: "code-review",
+            description: "审查当前分支代码改动，检查潜在 Bug、并发隐患与代码规范",
+            path: "/Users/demo/Projects/sample-project/.kimi/skills/code-review/SKILL.md",
+            source: "project",
+            type: nil,
+            disableModelInvocation: false,
+            scopes: ["tui", "web"]
+        ),
+        SkillInfo(
+            name: "explain-arch",
+            description: "梳理当前项目的模块边界、数据流与核心入口文件",
+            path: "/Users/demo/Projects/sample-project/.kimi/skills/explain-arch/SKILL.md",
+            source: "project",
+            type: nil,
+            disableModelInvocation: false,
+            scopes: ["tui", "web"]
+        ),
+        SkillInfo(
+            name: "unit-tests",
+            description: "为近期修改的核心函数补齐边界条件单元测试并运行验证",
+            path: "/Users/demo/.kimi-code/skills/unit-tests/SKILL.md",
+            source: "user",
+            type: nil,
+            disableModelInvocation: false,
+            scopes: ["tui", "web"]
+        ),
+        SkillInfo(
+            name: "release-notes",
+            description: "汇总最近提交记录，生成适合 App Store 与 GitHub 的中文更新日志",
+            path: "/Users/demo/.kimi-code/skills/release-notes/SKILL.md",
+            source: "user",
+            type: nil,
+            disableModelInvocation: false,
+            scopes: ["tui", "web"]
+        ),
+        SkillInfo(
+            name: "commit",
+            description: "按约定式提交规范整理暂存区改动并生成清晰的 Commit Message",
+            path: "builtin://commit",
+            source: "builtin",
+            type: nil,
+            disableModelInvocation: false,
+            scopes: ["tui", "web"]
+        ),
+    ]
+
     static func reply(to text: String) -> String {
         #if DEBUG
         // 调试 Markdown / LaTeX 渲染：发「md」回一段样例。
         if text.lowercased() == "md" { return markdownSample }
         #endif
+        if text.hasPrefix("/") {
+            let trimmed = String(text.dropFirst())
+            let parts = trimmed.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+            if let skillName = parts.first {
+                let extra = parts.count > 1 ? "\n\n附加说明：「\(parts[1])」" : ""
+                return "已激活技能 **`/\(skillName)`**，正在按照该 Skill 的指令规范为你处理。\(extra)\n\n（当前为本地体验模式，登录 Kimi 账号并连接电脑即可执行真实的电脑端 Skills。）"
+            }
+        }
         return "看起来你输入了「\(text)」，很高兴认识你，来和我交流体验吧！"
     }
 

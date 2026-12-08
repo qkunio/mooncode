@@ -51,6 +51,17 @@ protocol KapServicing: Sendable {
     func attachmentData(_ source: AttachmentSource, sessionID: String) async throws -> Data
     func abort(_ sessionID: String) async throws
 
+    // Skills
+    func sessionSkills(_ sessionID: String) async throws -> [SkillInfo]
+    func workspaceSkills(_ workspaceID: String) async throws -> [SkillInfo]
+    @discardableResult
+    func activateSkill(
+        _ name: String,
+        in sessionID: String,
+        args: String?,
+        attachments: [PromptBody.Part]
+    ) async throws -> SkillActivationResponse
+
     // 权限确认 / 提问
     /// 2.7+ 统一的 pending interactions 列表。旧版与体验模式默认抛出 404 走旧接口或 WS 帧。
     func pendingInteractions(_ sessionID: String) async throws -> PendingInteractionList

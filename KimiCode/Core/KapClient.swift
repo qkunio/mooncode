@@ -326,6 +326,33 @@ struct KapClient: Sendable {
         try await post("sessions/\(sessionID)/prompts", body: body)
     }
 
+    // MARK: Skills
+
+    func sessionSkills(_ sessionID: String) async throws -> [SkillInfo] {
+        let response: SkillListResponse = try await get("sessions/\(sessionID)/skills")
+        return response.skills.filter(\.isAvailableInRemote)
+    }
+
+    func workspaceSkills(_ workspaceID: String) async throws -> [SkillInfo] {
+        let response: SkillListResponse = try await get("workspaces/\(workspaceID)/skills")
+        return response.skills.filter(\.isAvailableInRemote)
+    }
+
+    @discardableResult
+    func activateSkill(
+        _ name: String,
+        in sessionID: String,
+        args: String?,
+        attachments: [PromptBody.Part]
+    ) async throws -> SkillActivationResponse {
+        let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        let body = SkillActivationBody(
+            args: args?.isEmpty == false ? args : nil,
+            attachments: attachments.isEmpty ? nil : attachments
+        )
+        return try await post("sessions/\(sessionID)/skills/\(encodedName):activate", body: body)
+    }
+
     /// 上传附件：multipart `file` + `name`，与网页端 `uploadFile` 一致。
     /// 走隧道的 HTTP 单请求上限 10 MiB，调用方先挡掉过大的文件。
     func uploadFile(_ data: Data, name: String, mediaType: String) async throws -> UploadedFile {

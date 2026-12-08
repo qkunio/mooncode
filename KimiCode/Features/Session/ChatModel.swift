@@ -96,6 +96,11 @@ final class ChatModel {
     private(set) var maxContextTokens: Int?
     private(set) var contextUsage: Double?
     var attachments: [Attachment] = []
+    /// 当前选中的待激活 Skill（通过 `+` 菜单或 `/` 快捷栏导入）。
+    var selectedSkill: SkillInfo?
+    private(set) var skills: [SkillInfo] = []
+    private(set) var isLoadingSkills = false
+    private(set) var skillsError: String?
 
     /// 正在发送但还没出现在正文里的用户消息，先乐观显示。
     private(set) var optimisticPrompts: [OptimisticPrompt] = []
@@ -112,6 +117,8 @@ final class ChatModel {
         let text: String
         /// 发送失败后重试需要原始附件；正文确认收到后随乐观消息一起释放。
         let attachments: [Attachment]
+        var skill: SkillInfo? = nil
+        var skillArgs: String? = nil
         var attachmentCount: Int { attachments.count }
         var promptID: String?
         var userMessageID: String?
@@ -783,11 +790,35 @@ final class ChatModel {
         if !exists { attachments.append(.mention(entry: entry)) }
     }
 
+    /// 拉取当前会话或工作区可用的 Skills（优先会话接口，草稿态走工作区接口）。
+    func loadSkills(force: Bool = false) async {
+        guard !isLoadingSkills else { return }
+        if !force, !skills.isEmpty { return }
+        isLoadingSkills = true
+        skillsError = nil
+        defer { isLoadingSkills = false }
+        do {
+            if let sessionID {
+                skills = try await client.sessionSkills(sessionID)
+            } else if let workspaceID = workspace?.id {
+                skills = try await client.workspaceSkills(workspaceID)
+            } else {
+                skills = []
+            }
+        } catch KapError.http(status: 404, _) {
+            skills = []
+        } catch {
+            guard !Task.isCancelled, !KapError.isCancellation(error) else { return }
+            skillsError = error.localizedDescription
+        }
+    }
+
     /// 发送。不做排队：本轮还在跑时直接忽略（composer 此时只显示「停止」）。
     func send(_ text: String) async {
         var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var pending = attachments
-        guard !trimmed.isEmpty || !pending.isEmpty, !isWorking else { return }
+        let skill = selectedSkill
+        guard !trimmed.isEmpty || !pending.isEmpty || skill != nil, !isWorking else { return }
 
         // 文件提及不上传，照网页端写进正文开头。
         let mentions = pending.compactMap { attachment -> String? in
@@ -799,9 +830,22 @@ final class ChatModel {
             pending.removeAll { if case .mention = $0 { true } else { false } }
         }
 
-        let optimistic = OptimisticPrompt(text: trimmed, attachments: pending)
+        let displayText: String
+        if let skill {
+            displayText = trimmed.isEmpty ? "/\(skill.name)" : "/\(skill.name) \(trimmed)"
+        } else {
+            displayText = trimmed
+        }
+
+        let optimistic = OptimisticPrompt(
+            text: displayText,
+            attachments: pending,
+            skill: skill,
+            skillArgs: skill != nil ? trimmed : nil
+        )
         optimisticPrompts.append(optimistic)
         attachments = []
+        selectedSkill = nil
         await submit(optimistic)
     }
 
@@ -847,15 +891,36 @@ final class ChatModel {
                     break
                 }
             }
-            let accepted = try await client.sendPrompt(
-                .make(text: optimistic.text, images: images, files: files, config: config.patch),
-                to: sessionID
-            )
-            onPromptSent(sessionID, optimistic.text)
-            if let index = optimisticPrompts.firstIndex(where: { $0.id == optimistic.id }) {
-                optimisticPrompts[index].promptID = accepted.promptID
-                optimisticPrompts[index].userMessageID = accepted.userMessageID
+            if let skill = optimistic.skill {
+                let parts: [PromptBody.Part] = images.map(PromptBody.Part.image) + files.map(PromptBody.Part.file)
+                do {
+                    _ = try await client.activateSkill(
+                        skill.name,
+                        in: sessionID,
+                        args: optimistic.skillArgs,
+                        attachments: parts
+                    )
+                } catch KapError.http(status: 404, _) {
+                    let accepted = try await client.sendPrompt(
+                        .make(text: optimistic.text, images: images, files: files, config: config.patch),
+                        to: sessionID
+                    )
+                    if let index = optimisticPrompts.firstIndex(where: { $0.id == optimistic.id }) {
+                        optimisticPrompts[index].promptID = accepted.promptID
+                        optimisticPrompts[index].userMessageID = accepted.userMessageID
+                    }
+                }
+            } else {
+                let accepted = try await client.sendPrompt(
+                    .make(text: optimistic.text, images: images, files: files, config: config.patch),
+                    to: sessionID
+                )
+                if let index = optimisticPrompts.firstIndex(where: { $0.id == optimistic.id }) {
+                    optimisticPrompts[index].promptID = accepted.promptID
+                    optimisticPrompts[index].userMessageID = accepted.userMessageID
+                }
             }
+            onPromptSent(sessionID, optimistic.text)
             holdsLocalConfig = false
             setAwaitingTurn(true)
             // 回显可能先于 HTTP 响应到达；拿到服务端 id 后立即再核对一次。

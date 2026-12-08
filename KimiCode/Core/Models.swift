@@ -1414,3 +1414,68 @@ struct UploadedFile: Decodable, Sendable {
         case mediaType = "media_type"
     }
 }
+
+// MARK: - Skills（`+` 菜单导入 / `/` 斜杠快捷激活）
+
+/// `GET /sessions/{id}/skills` 或 `GET /workspaces/{id}/skills` 的单项。
+struct SkillInfo: Decodable, Identifiable, Hashable, Sendable {
+    let name: String
+    let description: String
+    let path: String
+    let source: String
+    let type: String?
+    let disableModelInvocation: Bool?
+    let scopes: [String]?
+
+    var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name, description, path, source, type, scopes
+        case disableModelInvocation = "disable_model_invocation"
+    }
+
+    /// 网页端 / 远程控制可见的技能（与官方网页端过滤规则一致）。
+    var isAvailableInRemote: Bool {
+        guard let scopes else { return true }
+        return scopes.contains("web")
+    }
+
+    var sourceTitle: String {
+        switch source {
+        case "project": "项目技能"
+        case "user": "用户技能"
+        case "extra": "扩展技能"
+        case "builtin": "内置技能"
+        default: source
+        }
+    }
+
+    var sourceOrder: Int {
+        switch source {
+        case "project": 0
+        case "user": 1
+        case "extra": 2
+        case "builtin": 3
+        default: 4
+        }
+    }
+}
+
+struct SkillListResponse: Decodable, Sendable {
+    let skills: [SkillInfo]
+}
+
+struct SkillActivationBody: Encodable, Sendable {
+    var args: String?
+    var attachments: [PromptBody.Part]?
+}
+
+struct SkillActivationResponse: Decodable, Sendable {
+    let activated: Bool?
+    let skillName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case activated
+        case skillName = "skill_name"
+    }
+}

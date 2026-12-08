@@ -8,17 +8,58 @@
 
 /* Begin PBXBuildFile section */
 		A1000000000000000000090 /* SwiftMath in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000092 /* SwiftMath */; };
+		A1000000000000000000142 /* KimiCodeWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1000000000000000000101 /* KimiCodeWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A1000000000000000000140 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1000000000000000000060 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1000000000000000000120;
+			remoteInfo = KimiCodeWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A1000000000000000000143 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A1000000000000000000142 /* KimiCodeWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A1000000000000000000001 /* KimiCode.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KimiCode.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000002 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		A1000000000000000000101 /* KimiCodeWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KimiCodeWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000000000000000000102 /* MoonCodePro.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = MoonCodePro.storekit; sourceTree = "<group>"; };
+		A1000000000000000000103 /* KimiCode.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KimiCode.entitlements; sourceTree = "<group>"; };
+		A1000000000000000000104 /* KimiCodeWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KimiCodeWidget.entitlements; sourceTree = "<group>"; };
+		A1000000000000000000105 /* KimiCode-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "KimiCode-Info.plist"; sourceTree = "<group>"; };
+		A1000000000000000000106 /* KimiCodeWidget-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "KimiCodeWidget-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A1000000000000000000010 /* KimiCode */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = KimiCode;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000110 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000111 /* KimiCodeWidget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = KimiCodeWidget;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -32,6 +73,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1000000000000000000122 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -39,6 +87,8 @@
 			isa = PBXGroup;
 			children = (
 				A1000000000000000000010 /* KimiCode */,
+				A1000000000000000000111 /* KimiCodeWidget */,
+				A1000000000000000000110 /* Shared */,
 				A1000000000000000000032 /* Config */,
 				A1000000000000000000031 /* Products */,
 			);
@@ -48,6 +98,7 @@
 			isa = PBXGroup;
 			children = (
 				A1000000000000000000001 /* KimiCode.app */,
+				A1000000000000000000101 /* KimiCodeWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -56,6 +107,11 @@
 			isa = PBXGroup;
 			children = (
 				A1000000000000000000002 /* Signing.xcconfig */,
+				A1000000000000000000102 /* MoonCodePro.storekit */,
+				A1000000000000000000103 /* KimiCode.entitlements */,
+				A1000000000000000000104 /* KimiCodeWidget.entitlements */,
+				A1000000000000000000105 /* KimiCode-Info.plist */,
+				A1000000000000000000106 /* KimiCodeWidget-Info.plist */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -70,13 +126,16 @@
 				A1000000000000000000041 /* Sources */,
 				A1000000000000000000020 /* Frameworks */,
 				A1000000000000000000042 /* Resources */,
+				A1000000000000000000143 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A1000000000000000000141 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A1000000000000000000010 /* KimiCode */,
+				A1000000000000000000110 /* Shared */,
 			);
 			name = KimiCode;
 			packageProductDependencies = (
@@ -85,6 +144,27 @@
 			productName = KimiCode;
 			productReference = A1000000000000000000001 /* KimiCode.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A1000000000000000000120 /* KimiCodeWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1000000000000000000130 /* Build configuration list for PBXNativeTarget "KimiCodeWidget" */;
+			buildPhases = (
+				A1000000000000000000121 /* Sources */,
+				A1000000000000000000122 /* Frameworks */,
+				A1000000000000000000123 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A1000000000000000000111 /* KimiCodeWidget */,
+				A1000000000000000000110 /* Shared */,
+			);
+			name = KimiCodeWidget;
+			productName = KimiCodeWidget;
+			productReference = A1000000000000000000101 /* KimiCodeWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -98,6 +178,9 @@
 				TargetAttributes = {
 					A1000000000000000000040 = {
 						CreatedOnToolsVersion = 26.2;
+					};
+					A1000000000000000000120 = {
+						CreatedOnToolsVersion = 27.2;
 					};
 				};
 			};
@@ -120,12 +203,20 @@
 			projectRoot = "";
 			targets = (
 				A1000000000000000000040 /* KimiCode */,
+				A1000000000000000000120 /* KimiCodeWidget */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A1000000000000000000042 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1000000000000000000123 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -142,7 +233,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1000000000000000000121 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A1000000000000000000141 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1000000000000000000120 /* KimiCodeWidget */;
+			targetProxy = A1000000000000000000140 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A1000000000000000000070 /* Debug */ = {
@@ -208,15 +314,20 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/KimiCode.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/KimiCode-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Moon Code";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于长按输入框进行语音输入。";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "用于把文件预览里的图片保存到你的相册。";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "用于使用系统语音识别将你的语音转为文字。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -240,15 +351,20 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/KimiCode.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/KimiCode-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Moon Code";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于长按输入框进行语音输入。";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "用于把文件预览里的图片保存到你的相册。";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "用于使用系统语音识别将你的语音转为文字。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -261,6 +377,64 @@
 				MARKETING_VERSION = 1.11;
 				PRODUCT_BUNDLE_IDENTIFIER = com.qinkun.kimicode;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A1000000000000000000131 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1000000000000000000002 /* Signing.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/KimiCodeWidget.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/KimiCodeWidget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Moon Code";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.11;
+				PRODUCT_BUNDLE_IDENTIFIER = com.qinkun.kimicode.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A1000000000000000000132 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1000000000000000000002 /* Signing.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/KimiCodeWidget.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/KimiCodeWidget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Moon Code";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.11;
+				PRODUCT_BUNDLE_IDENTIFIER = com.qinkun.kimicode.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -283,6 +457,15 @@
 			buildConfigurations = (
 				A1000000000000000000070 /* Debug */,
 				A1000000000000000000071 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1000000000000000000130 /* Build configuration list for PBXNativeTarget "KimiCodeWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1000000000000000000131 /* Debug */,
+				A1000000000000000000132 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

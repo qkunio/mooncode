@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// 主页：左上角开侧栏，中间是对话，底部 composer。
@@ -223,6 +224,7 @@ private struct ChatContent: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     /// 输入框的字。切对话时这个视图整个重建，所以每次改动都存进 `AppModel`，回来时从那里取。
     @State private var draft: String
     /// 点了对话里的文件提及，正在预览的文件。
@@ -363,9 +365,11 @@ private struct ChatContent: View {
                 scrollToBottom(animated: true)
             }
             .onDisappear {
+                app.voice.cancel()
                 pendingScrollTask?.cancel()
                 pendingScrollTask = nil
             }
+            .scrollDisabled(app.voice.isCapturing)
         }
         // 用 safeAreaBar 而不是 safeAreaInset：只有前者参与 iOS 26 的滚动边缘效果，
         // 正文滚到 composer 后面时会像导航栏那样渐隐模糊。
@@ -385,7 +389,7 @@ private struct ChatContent: View {
                 }
                 // 等你确认 / 回答时只留卡片，输入框先收起来（草稿还在）。
                 if !isAwaitingInteraction {
-                    ComposerView(chat: chat, draft: $draft)
+                    ComposerView(chat: chat, draft: $draft, voice: app.voice)
                 }
             }
             .padding(.horizontal, 12)
@@ -393,6 +397,26 @@ private struct ChatContent: View {
             .frame(maxWidth: .infinity)
             .padding(.bottom, 8)
             .onChange(of: draft) { _, text in app.setComposerDraft(text, for: chat) }
+        }
+        .sensoryFeedback(trigger: app.voice.state) { _, next in
+            switch next {
+            case .preparing: .impact(weight: .light)
+            case .finishing: .impact(weight: .medium)
+            case .idle, .recording: nil
+            }
+        }
+        .sensoryFeedback(.selection, trigger: app.voice.releaseAction) { _, _ in
+            app.voice.isCapturing
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { app.voice.cancel() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notice in
+            if app.voice.isCapturing,
+               notice.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
+                app.voice.cancel()
+                app.voice.showNotice("录音已中断，请重试")
+            }
         }
         .alert(
             chat.isCompatibilityError ? "版本暂未兼容" : "出错了",

@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 struct ComposerView: View {
     let chat: ChatModel
     @Binding var draft: String
+    let voice: VoiceInputController
 
     @Environment(AppModel.self) private var app
     @FocusState private var isFocused: Bool
@@ -23,6 +24,7 @@ struct ComposerView: View {
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var isPickingPhotos = false
     @State private var isPickingFiles = false
+    @State private var isPickingSkills = false
     @State private var attachmentError: String?
     @State private var activePanel: ComposerPanel?
     @State private var pendingAttachment: AttachmentSource?
@@ -31,47 +33,83 @@ struct ComposerView: View {
         case model, attachment
         var id: String { rawValue }
     }
-    private enum AttachmentSource { case photo, file }
+    private enum AttachmentSource { case photo, file, skills }
 
     private var currentModel: ModelInfo? { app.model(withID: chat.config.modelID) }
 
     /// 不做排队：本轮在跑时只能停止，不能再发。
     private var canSend: Bool {
-        !chat.isBusy
-            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chat.attachments.isEmpty)
+        !chat.isBusy && !voice.isActive
+            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !chat.attachments.isEmpty
+                || chat.selectedSkill != nil)
+    }
+
+    private var allowsVoiceHold: Bool {
+        !isFocused && !chat.isBusy
+    }
+
+    /// 输入框以 `/` 开头且为单行无空格时展示斜杠 Skills 候选项。
+    private var slashSkillQuery: String? {
+        guard !chat.isBusy, chat.selectedSkill == nil else { return nil }
+        guard draft.hasPrefix("/"), !draft.contains("\n"), !draft.contains(" ") else { return nil }
+        return String(draft.dropFirst())
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if isFocused {
-                Color.clear
-                    .frame(height: inputCardHeight / 5)
-                    .contentShape(.rect)
-                    .gesture(
-                        DragGesture(minimumDistance: 12)
-                            .onEnded { value in
-                                guard value.translation.height > 12,
-                                      value.translation.height > abs(value.translation.width) * 1.5 else { return }
-                                isFocused = false
-                            }
-                    )
-                    .accessibilityHidden(true)
+        VStack(spacing: 8) {
+            if let query = slashSkillQuery, !voice.isCapturing {
+                SlashSkillSuggestionsBar(
+                    query: query,
+                    skills: chat.skills,
+                    isLoading: chat.isLoadingSkills,
+                    isPro: app.pro.isPro,
+                    onUnlockPro: {
+                        isFocused = false
+                        app.pro.presentPaywall(for: .skills)
+                    },
+                    onSelect: selectSlashSkill
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            inputCard
+
+            VStack(spacing: 0) {
+                if isFocused {
+                    Color.clear
+                        .frame(height: inputCardHeight / 5)
+                        .contentShape(.rect)
+                        .gesture(
+                            DragGesture(minimumDistance: 12)
+                                .onEnded { value in
+                                    guard value.translation.height > 12,
+                                          value.translation.height > abs(value.translation.width) * 1.5 else { return }
+                                    isFocused = false
+                                }
+                        )
+                        .accessibilityHidden(true)
+                }
+                inputCard
+            }
+        }
+        .animation(.snappy(duration: 0.22), value: slashSkillQuery != nil)
+        .onChange(of: slashSkillQuery != nil) { _, active in
+            if active && app.pro.isPro {
+                Task { await chat.loadSkills() }
+            }
         }
     }
 
     private var inputCard: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let skill = chat.selectedSkill {
+                selectedSkillChip(skill)
+            }
+
             if !chat.attachments.isEmpty {
                 AttachmentStrip(chat: chat)
             }
 
-            TextField("让 Kimi 做点什么…", text: $draft, prompt: Text("让 Kimi 做点什么…").foregroundStyle(Color(.secondaryLabel)), axis: .vertical)
-                .lineLimit(1 ... 6)
-                .focused($isFocused)
-                .padding(.horizontal, 4)
-                .padding(.top, 8)
+            inputArea
 
             HStack(spacing: 6) {
                 attachButton
@@ -84,12 +122,18 @@ struct ComposerView: View {
         }
         .padding(12)
         .background {
-            // 只接收内容之间的空白点击，前景按钮继续独立处理自己的操作。
-            Color.clear
-                .contentShape(.rect(cornerRadius: 26))
-                .onTapGesture { isFocused = true }
+            if allowsVoiceHold {
+                composerTouchSurface
+            } else {
+                Color.clear
+                    .contentShape(.rect(cornerRadius: 26))
+                    .onTapGesture { isFocused = true }
+            }
         }
         .glassEffect(in: .rect(cornerRadius: 26))
+        .opacity(voice.isCapturing ? 0.02 : 1)
+        .animation(.easeInOut(duration: 0.18), value: voice.isCapturing)
+        .accessibilityHidden(voice.isCapturing)
         .onGeometryChange(for: CGFloat.self) { geometry in
             geometry.size.height
         } action: { height in
@@ -106,6 +150,10 @@ struct ComposerView: View {
             switch source {
             case .photo: isPickingPhotos = true
             case .file: isPickingFiles = true
+            case .skills:
+                if app.pro.requirePro(for: .skills) {
+                    isPickingSkills = true
+                }
             }
         }) { panel in
             switch panel {
@@ -161,6 +209,19 @@ struct ComposerView: View {
             allowsMultipleSelection: true
         ) { result in
             if case let .success(urls) = result { loadFiles(urls) }
+        }
+        .sheet(isPresented: $isPickingSkills) {
+            SkillsPickerSheet(
+                skills: chat.skills,
+                isLoading: chat.isLoadingSkills,
+                errorMessage: chat.skillsError,
+                onRefresh: { await chat.loadSkills(force: true) },
+                onSelect: { skill in
+                    chat.selectedSkill = skill
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .onChange(of: pickedPhotos) { _, items in
             guard !items.isEmpty else { return }
@@ -290,12 +351,13 @@ struct ComposerView: View {
 
     private var attachmentPanel: some View {
         VStack(spacing: 20) {
-            Text("添加附件")
+            Text("添加")
                 .font(.headline)
-            HStack(spacing: 16) {
+            HStack(spacing: 12) {
                 attachmentCard("图片", symbol: "mc-photo", source: .photo)
                     .disabled(currentModel.map { !$0.acceptsImages } ?? false)
                 attachmentCard("文件", symbol: "mc-file-preview", source: .file)
+                attachmentCard("Skills", symbol: "mc-skill-bolt", source: .skills, showsProBadge: !app.pro.isPro)
             }
         }
         .padding(24)
@@ -304,7 +366,12 @@ struct ComposerView: View {
         .background(Color(.systemGroupedBackground))
     }
 
-    private func attachmentCard(_ title: String, symbol: String, source: AttachmentSource) -> some View {
+    private func attachmentCard(
+        _ title: String,
+        symbol: String,
+        source: AttachmentSource,
+        showsProBadge: Bool = false
+    ) -> some View {
         Button {
             pendingAttachment = source
             activePanel = nil
@@ -318,9 +385,116 @@ struct ComposerView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 112)
             .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 22))
+            .overlay(alignment: .topTrailing) {
+                if showsProBadge {
+                    ProBadge()
+                        .padding(10)
+                }
+            }
             .contentShape(.rect(cornerRadius: 22))
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: 输入区（长按输入框直接进入语音识别）
+
+    private var inputArea: some View {
+        let placeholder = if let skill = chat.selectedSkill {
+            "补充 /\(skill.name) 参数（可选）…"
+        } else {
+            "让 Kimi 做点什么…"
+        }
+        return TextField(
+            placeholder,
+            text: $draft,
+            prompt: Text(placeholder).foregroundStyle(Color(.secondaryLabel)),
+            axis: .vertical
+        )
+        .lineLimit(1 ... 6)
+        .focused($isFocused)
+        .padding(.horizontal, 4)
+        .padding(.top, 8)
+        .overlay {
+            if allowsVoiceHold {
+                composerTouchSurface
+            }
+        }
+    }
+
+    private var composerTouchSurface: some View {
+        Color.clear
+            .contentShape(.rect(cornerRadius: 24))
+            .onTapGesture {
+                if !voice.isCapturing {
+                    isFocused = true
+                }
+            }
+            .gesture(
+                VoiceHoldGesture(
+                    onStart: startVoiceCapture,
+                    onMove: { location, initial, windowSize in
+                        voice.updateHold(location: location, initialLocation: initial, windowSize: windowSize)
+                    },
+                    onRelease: { voice.releaseHold() },
+                    onCancel: { if voice.isCapturing { voice.cancel() } }
+                )
+            )
+            .accessibilityHidden(true)
+    }
+
+    private func selectedSkillChip(_ skill: SkillInfo) -> some View {
+        HStack(spacing: 6) {
+            MoonIcon("mc-skill-bolt", size: 13)
+                .foregroundStyle(Palette.kimi)
+            Text("/\(skill.name)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Palette.kimi)
+                .lineLimit(1)
+            Button {
+                chat.selectedSkill = nil
+            } label: {
+                MoonIcon("mc-close", size: 10)
+                    .foregroundStyle(Palette.kimi.opacity(0.8))
+                    .frame(width: 18, height: 18)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("移除技能 \(skill.name)")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 5)
+        .background(Palette.kimi.opacity(0.12), in: .capsule)
+    }
+
+    private func selectSlashSkill(_ skill: SkillInfo) {
+        chat.selectedSkill = skill
+        draft = ""
+    }
+
+    private func startVoiceCapture() {
+        guard allowsVoiceHold, !voice.isActive else { return }
+        guard app.pro.requirePro(for: .voiceInput) else { return }
+        isFocused = false
+        voice.start { recognized, action in
+            let existing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let combined = existing.isEmpty ? recognized : "\(existing) \(recognized)"
+            switch action {
+            case .send:
+                if chat.isBusy {
+                    draft = combined
+                    voice.showNotice("当前任务运行中，语音已填入输入框")
+                } else {
+                    draft = ""
+                    Task { await chat.send(combined) }
+                }
+            case .edit:
+                draft = combined
+                isFocused = true
+            case .cancel:
+                break
+            }
+        }
     }
 
     private var modelName: String {
