@@ -20,8 +20,8 @@
 - **签名证书有效期**：`Apple Distribution` 证书有效期至 **2027-11-25**（到期前需重新导出 `.p12` 更新 Secret）
 - **Xcode Cloud**：原 `Default`（监听 `main` 分支自动 Archive）工作流已于 2026-11-25 停用，发版统一走 GitHub Actions。
 - **当前线上 / 审核状态**：
-  - 线上当前可分发版本：**`1.11`**（Tag `v1.11`，构建号 `20261207.2`，**已上架**；2026-12-07 首次通过 `xcode-27` / `Xcode 27.2` / `iPhoneOS 27.2 SDK` 全自动 Archive、上传并建版，补齐 iPhone Duo 外屏/内屏配图后过审上架，后续版本自动继承 Duo 配图）。
-  - 当前无在审版本；下一版（含 MoonCode Pro 内购与桌面小组件）已就绪待发。
+  - 线上当前可分发版本：**`1.11`**（Tag `v1.11`，构建号 `20261207.2`，**已上架（可分发）**；2026-12-07 首次通过 `xcode-27` / `Xcode 27.2` / `iPhoneOS 27.2 SDK` 全自动 Archive、上传并建版，补齐 iPhone Duo 外屏/内屏配图后过审上架，后续版本自动继承 Duo 配图）。
+  - 待提审版本：**`1.12`**（Tag `v1.12`，构建号 `20261211.4`，**准备提交（Prepare for Submission）**）：已于 2026-12-11 首次通过 `xcode-27` 双 Target（`KimiCode` + `KimiCodeWidget`）CI 流程（`submit_for_review: false`）完成 Archive、上传 App Store Connect、创建 `1.12`（`AFTER_APPROVAL`）、写入 `zh-Hans` 更新日志并绑定 Build，且已创建 GitHub Release `v1.12`；已在网页端更新 18 张全新 iPhone（6.3"/6.5"）与 iPad（13"）截图（保留既有 iPhone Duo 截图），当前停留在「准备提交」状态，待与首次 `MoonCode Pro` 订阅组（`22691867`）一起手动提审。
   - `qkunio/mooncode-bot` 已同步兼容至 Kimi Code `2.10.0` 并保持 `release.auto: true`。
 
 ### 自动化接入清单
@@ -159,7 +159,7 @@ gh run list --workflow=release.yml
 ## 5. 审核继承、防呆与周期维护
 
 - **自动沿用的项**：新版本创建后，App 审核信息（联系人、审核备注、演示说明）、截图、描述、隐私声明、年龄分级、价格与销售范围、国区备案信息均自动继承自上一版；`ITSAppUsesNonExemptEncryption = NO` 已写入 `project.pbxproj`，上传后自动免答出口合规。
-- **首次带 MoonCode Pro 内购发版的一次性步骤**：App Store Connect 要求首次上架的自动续期订阅必须与 App 版本在网页端关联后一起送审。首次发包含 Pro 订阅的新版本时，请使用 `submit_for_review: false`（`workflow_dispatch` 或 `Config/release-manifest.json`）让 CI 完成双 Target 打包、上传、建版与写入更新日志；随后在 App Store Connect 该版本页面的「App 内购买项目和订阅」勾选 `com.qinkun.kimicode.pro.yearly` 与 `com.qinkun.kimicode.pro.monthly` 并手动点一次提交审核。订阅首次过审上线后，后续版本恢复 100% 全自动提审。
+- **首次带 MoonCode Pro 内购发版的一次性步骤**：App Store Connect 要求首次上架的自动续期订阅必须与 App 版本一起送审。首次发包含 Pro 订阅的新版本时，请使用 `submit_for_review: false`（`workflow_dispatch` 或 `Config/release-manifest.json`）让 CI 完成双 Target 打包、上传、建版与写入更新日志；在当前 App Store Connect 的「App 审核（App Review）」界面中，版本页不再单独提供内购勾选栏，而是通过版本页或订阅组（`22691867`，处于「准备提交」）的 **「添加以供审核」（Add for Review）** 将 `1.12` 版本与首次订阅项目一起加入同一审核提交，再点击 **「提交以供 App 审核」**。订阅首次过审上线后，后续版本恢复 100% 全自动提审。
 - **iPhone Duo 截图与徽章说明**：`scripts/make_screenshots.py` 已内置 `duo-outer`（外屏 `1398×2034`）与 `duo-inner`（内屏 `2853×2007` 横屏 / `2007×2853` 竖屏，按原图方向自动适配）画布；因 `scripts/asc_submit.py` 不上传截图，需用 `iPhone Duo` 模拟器截原始图生成后，在 App Store Connect 网页端手动上传（上传后可获得「Optimized for iPhone Duo」徽章；2027 年 4 月起基于 iOS 27.1+ SDK 的提交将强制要求提供）。
 - **内置安全保护**：
   - 目标版本已处于 `WAITING_FOR_REVIEW` / `IN_REVIEW` / `READY_FOR_SALE` 等锁定状态，或已存在进行中的 iOS `reviewSubmission` 时，`scripts/asc_submit.py` 会直接报错退出，避免误伤正在审核中的版本。
@@ -175,6 +175,7 @@ gh run list --workflow=release.yml
 
 | App Store 版本 | 包内版本 / Build | Git Tag | 日期 | 发布方式 | 状态 | 备注 |
 |---|---|---|---|---|---|---|
+| `1.12` | `1.12` / `20261211.4` | `v1.12` | 2026-12-11 | GitHub Actions（`xcode-27`，`--skip-submit`）+ 网页端更新截图 | 准备提交（待手动提审） | 首次双 Target（`KimiCode` + `KimiCodeWidget`）CI 自动打包上传；含 MoonCode Pro 订阅（运行中消息排队与插话、长按语音输入、技能快捷导入、桌面/锁屏用量小组件、Kimi娘 专属图标）、三排横向滚轮模型选择器、全站 MoonIcon 图标统一与 18 张全新 iPhone/iPad 宣传图 |
 | `1.11` | `1.11` / `20261207.2` | `v1.11` | 2026-12-07 | GitHub Actions（`xcode-27`）+ 网页端补 Duo 配图提审 | 已上架（可分发） | 首次以 `Xcode 27.2 / iPhoneOS 27.2 SDK` 自动 Archive、上传并建版；含 iPhone Duo 内外屏全量适配、Duo 外屏/内屏宣传图、Kimi Code `2.9.0` 兼容 |
 | `1.10` | `1.10` / `20261202.3` | `v1.10` | 2026-12-02 | GitHub Actions 自动 | 已上架（可分发） | 首次 CI 全自动跑通并过审上线（切换 `xcode-27` 前的 `Xcode 26.6 / iOS 26.5 SDK` 构建）；流式性能优化、MoonCode 图标焕新、移除用量估算与海报分享、Bug 修复 |
 | `1.9` | `1.8` / `2` | — | 2026-11-24 | Xcode 手动 | 已上架（可分发） | 2026-11-25 确认过审上线；历史版本错位，下版起由 CI 从 `v1.10` 自动对齐 |
