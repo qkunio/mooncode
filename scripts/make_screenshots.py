@@ -41,8 +41,7 @@ SHOTS = {
     "iphone": [
         ("chat.png", "随时随地 指挥 Agent"),
         ("devices.png", "多台电脑 一手掌握"),
-        ("model.png", "多款模型 随心切换"),
-        ("thinking.png", "思考强度 一拉到顶"),
+        ("model.png", "模型与思考 随心切换"),
         ("usage.png", "上下文与用量 一目了然"),
         ("files.png", "项目文件 随手翻看"),
         ("welcome.png", "桌面端、CLI 都能接入"),

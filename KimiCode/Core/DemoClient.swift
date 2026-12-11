@@ -848,7 +848,7 @@ private enum DemoData {
 
     static let models: [ModelInfo] = decode("""
         [
-          {"provider":"managed:kimi-code","model":"kimi-code/k3","display_name":"K3",\
+          {"provider":"managed:kimi-code","model":"kimi-code/k3","display_name":"K3.1 Pro",\
         "max_context_size":262144,"capabilities":["thinking","always_thinking","image_in","tool_use"],\
         "support_efforts":["low","medium","high"],"default_effort":"low"},
           {"provider":"managed:kimi-code","model":"kimi-code/k2.5","display_name":"K2.5",\

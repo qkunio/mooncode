@@ -1,6 +1,6 @@
 {
-  "enabled": false,
-  "version": "",
-  "submit_for_review": true,
-  "release_notes": ""
+  "enabled": true,
+  "version": "1.12",
+  "submit_for_review": false,
+  "release_notes": "1. 全新推出 MoonCode Pro 订阅：解锁运行中消息排队与插话、长按语音输入、技能快捷导入、Kimi 剩余用量桌面/锁屏小组件与专属 App 图标\n2. 全新三排横向滚轮模型选择器，模型、思考强度与供应商一滑即切，支持多模型列表与搜索\n3. 重构个人设置与用量看板布局，统一全站图标风格并优化多处交互细节"
 }
