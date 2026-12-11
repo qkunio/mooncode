@@ -55,6 +55,7 @@ jobs:
 
     env:
       BUNDLE_ID: com.qinkun.kimicode
+      WIDGET_BUNDLE_ID: com.qinkun.kimicode.widget
       SCHEME: KimiCode
       PROJECT: KimiCode.xcodeproj
       LOCALE: zh-Hans
@@ -252,20 +253,34 @@ jobs:
         run: |
           python3 scripts/asc_submit.py fetch-profile \
             --bundle-id "${BUNDLE_ID}" \
+            --profile-name "KimiCode CI AppStore" \
+            --cert-serial "${{ steps.cert.outputs.cert_serial }}"
+
+      - name: Fetch or sync Widget Extension App Store provisioning profile
+        id: widget_profile
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY_PATH: ${{ steps.asc_key.outputs.key_path }}
+        run: |
+          python3 scripts/asc_submit.py fetch-profile \
+            --bundle-id "${WIDGET_BUNDLE_ID}" \
+            --profile-name "KimiCodeWidget CI AppStore" \
             --cert-serial "${{ steps.cert.outputs.cert_serial }}"
 
       - name: Configure target-scoped Release signing and ExportOptions.plist
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           PROFILE_UUID: ${{ steps.profile.outputs.profile_uuid }}
+          WIDGET_PROFILE_UUID: ${{ steps.widget_profile.outputs.profile_uuid }}
           VERSION: ${{ steps.meta.outputs.version }}
           BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
         run: |
           set -euo pipefail
           printf 'DEVELOPMENT_TEAM = %s\n' "${APPLE_TEAM_ID}" > Config/Local.xcconfig
 
-          # Patch only the KimiCode target's Release buildSettings in the ephemeral runner
-          # workspace so SwiftPM targets (e.g. SwiftMath) never inherit provisioning profile flags.
+          # Patch only KimiCode and KimiCodeWidget targets' Release buildSettings in the ephemeral
+          # runner workspace so SwiftPM targets (e.g. SwiftMath) never inherit provisioning profile flags.
           python3 - <<'PY'
           import os, pathlib, plistlib, re
 
@@ -274,24 +289,15 @@ jobs:
 
           team_id = os.environ["APPLE_TEAM_ID"]
           profile_uuid = os.environ["PROFILE_UUID"]
+          widget_profile_uuid = os.environ["WIDGET_PROFILE_UUID"]
           version = os.environ["VERSION"]
           build_number = os.environ["BUILD_NUMBER"]
 
-          # Locate the KimiCode target's Release XCBuildConfiguration block (contains PRODUCT_BUNDLE_IDENTIFIER).
+          # Locate each app/extension target's Release XCBuildConfiguration block by exact PRODUCT_BUNDLE_IDENTIFIER.
           pattern = re.compile(
               r'(\t\t[A-F0-9]+ /\* Release \*/ = \{\n\t\t\tisa = XCBuildConfiguration;.*?buildSettings = \{)(.*?)(\n\t\t\t\};\n\t\t\tname = Release;)',
               re.DOTALL,
           )
-          matches = [
-              m for m in pattern.finditer(content)
-              if f'PRODUCT_BUNDLE_IDENTIFIER = {os.environ["BUNDLE_ID"]};' in m.group(2)
-          ]
-          if len(matches) != 1:
-              raise SystemExit(
-                  f"Expected 1 KimiCode Release XCBuildConfiguration in project.pbxproj, found {len(matches)}"
-              )
-          match = matches[0]
-          block = match.group(2)
 
           def upsert(src: str, key_pattern: str, line: str) -> str:
               new_src, count = re.subn(rf'(?m)^\t\t\t\t{key_pattern} = [^;]+;$', f'\t\t\t\t{line}', src)
@@ -299,17 +305,33 @@ jobs:
                   return src + f'\n\t\t\t\t{line}'
               return new_src
 
-          block = upsert(block, r'CODE_SIGN_IDENTITY', 'CODE_SIGN_IDENTITY = "Apple Distribution";')
-          block = upsert(block, r'"CODE_SIGN_IDENTITY\[sdk=iphoneos\*\]"', '"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";')
-          block = upsert(block, r'CODE_SIGN_STYLE', 'CODE_SIGN_STYLE = Manual;')
-          block = upsert(block, r'DEVELOPMENT_TEAM', f'DEVELOPMENT_TEAM = {team_id};')
-          block = upsert(block, r'PROVISIONING_PROFILE_SPECIFIER', f'PROVISIONING_PROFILE_SPECIFIER = "{profile_uuid}";')
-          block = upsert(block, r'MARKETING_VERSION', f'MARKETING_VERSION = {version};')
-          block = upsert(block, r'CURRENT_PROJECT_VERSION', f'CURRENT_PROJECT_VERSION = {build_number};')
+          targets = [
+              ("KimiCode", os.environ["BUNDLE_ID"], profile_uuid),
+              ("KimiCodeWidget", os.environ["WIDGET_BUNDLE_ID"], widget_profile_uuid),
+          ]
 
-          updated = content[:match.start(2)] + block + content[match.end(2):]
-          pbx_path.write_text(updated, encoding="utf-8")
-          print(f"Patched KimiCode Release signing in {pbx_path} (v{version} build {build_number})")
+          for target_name, bundle_id, prof_uuid in targets:
+              matches = [
+                  m for m in pattern.finditer(content)
+                  if f'PRODUCT_BUNDLE_IDENTIFIER = {bundle_id};' in m.group(2)
+              ]
+              if len(matches) != 1:
+                  raise SystemExit(
+                      f"Expected 1 {target_name} ({bundle_id}) Release XCBuildConfiguration in project.pbxproj, found {len(matches)}"
+                  )
+              match = matches[0]
+              block = match.group(2)
+              block = upsert(block, r'CODE_SIGN_IDENTITY', 'CODE_SIGN_IDENTITY = "Apple Distribution";')
+              block = upsert(block, r'"CODE_SIGN_IDENTITY\[sdk=iphoneos\*\]"', '"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";')
+              block = upsert(block, r'CODE_SIGN_STYLE', 'CODE_SIGN_STYLE = Manual;')
+              block = upsert(block, r'DEVELOPMENT_TEAM', f'DEVELOPMENT_TEAM = {team_id};')
+              block = upsert(block, r'PROVISIONING_PROFILE_SPECIFIER', f'PROVISIONING_PROFILE_SPECIFIER = "{prof_uuid}";')
+              block = upsert(block, r'MARKETING_VERSION', f'MARKETING_VERSION = {version};')
+              block = upsert(block, r'CURRENT_PROJECT_VERSION', f'CURRENT_PROJECT_VERSION = {build_number};')
+              content = content[:match.start(2)] + block + content[match.end(2):]
+              print(f"Patched {target_name} ({bundle_id}) Release signing in {pbx_path} (v{version} build {build_number})")
+
+          pbx_path.write_text(content, encoding="utf-8")
 
           src = pathlib.Path("Config/ExportOptions.plist")
           dst = pathlib.Path(os.environ["RUNNER_TEMP"]) / "ExportOptions.plist"
@@ -317,7 +339,8 @@ jobs:
               data = plistlib.load(f)
           data["teamID"] = team_id
           data["provisioningProfiles"] = {
-              os.environ["BUNDLE_ID"]: profile_uuid
+              os.environ["BUNDLE_ID"]: profile_uuid,
+              os.environ["WIDGET_BUNDLE_ID"]: widget_profile_uuid,
           }
           with dst.open("wb") as f:
               plistlib.dump(data, f)

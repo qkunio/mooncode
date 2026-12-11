@@ -300,6 +300,7 @@ def fetch_or_create_profile(
 
     matching_active: list[dict[str, Any]] = []
     same_name_stale: list[dict[str, Any]] = []
+    same_name_other_bundle: list[dict[str, Any]] = []
 
     for prof in profiles:
         attrs = prof.get("attributes") or {}
@@ -312,7 +313,10 @@ def fetch_or_create_profile(
         if p_bundle == bundle_res_id and cert_res_id in p_certs and p_state == "ACTIVE":
             matching_active.append(prof)
         elif p_name == profile_name:
-            same_name_stale.append(prof)
+            if p_bundle == bundle_res_id:
+                same_name_stale.append(prof)
+            else:
+                same_name_other_bundle.append(prof)
 
     chosen: dict[str, Any] | None = None
     if matching_active:
@@ -327,6 +331,11 @@ def fetch_or_create_profile(
             f"'{chosen_attrs['name']}' (UUID={chosen_attrs['uuid']})"
         )
     else:
+        if same_name_other_bundle:
+            raise SystemExit(
+                f"Provisioning profile name '{profile_name}' is already used by another Bundle ID in App Store Connect. "
+                f"Refusing to delete it; pass a distinct --profile-name for '{bundle_id}'."
+            )
         if dry_run:
             print(
                 f"[Profile][dry-run] Would delete {len(same_name_stale)} stale profile(s) named '{profile_name}' "
@@ -769,7 +778,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_prof = sub.add_parser("fetch-profile", help="Fetch or create IOS_APP_STORE provisioning profile")
     p_prof.add_argument("--bundle-id", default="com.qinkun.kimicode")
     p_prof.add_argument("--cert-serial", required=True, help="Hex serial number of the imported distribution cert")
-    p_prof.add_argument("--profile-name", default="KimiCode CI AppStore")
+    p_prof.add_argument(
+        "--profile-name",
+        default="",
+        help="Provisioning profile name (defaults to 'KimiCode CI AppStore' for main app or 'KimiCode CI AppStore (<bundle-id>)' for extensions)",
+    )
     p_prof.add_argument(
         "--install-dir",
         default=str(pathlib.Path.home() / "Library/MobileDevice/Provisioning Profiles"),
@@ -803,11 +816,16 @@ def main(argv: list[str] | None = None) -> int:
     client = ASCClient.from_env()
 
     if args.command == "fetch-profile":
+        profile_name = args.profile_name.strip() or (
+            "KimiCode CI AppStore"
+            if args.bundle_id == "com.qinkun.kimicode"
+            else f"KimiCode CI AppStore ({args.bundle_id})"
+        )
         uuid, name, out_path = fetch_or_create_profile(
             client,
             bundle_id=args.bundle_id,
             cert_serial=args.cert_serial,
-            profile_name=args.profile_name,
+            profile_name=profile_name,
             install_dir=pathlib.Path(args.install_dir),
             dry_run=args.dry_run,
         )

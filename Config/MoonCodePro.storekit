@@ -31,7 +31,7 @@
   },
   "subscriptionGroups" : [
     {
-      "id" : "21509842",
+      "id" : "22691867",
       "localizations" : [
         {
           "description" : "解锁 MoonCode 高级功能：消息排队与插话、长按语音输入、技能快捷导入、桌面用量小组件与多款精选图标。",
@@ -79,7 +79,7 @@
           "productID" : "com.qinkun.kimicode.pro.monthly",
           "recurringSubscriptionPeriod" : "P1M",
           "referenceName" : "MoonCode Pro Monthly",
-          "subscriptionGroupID" : "21509842",
+          "subscriptionGroupID" : "22691867",
           "type" : "RecurringSubscription",
           "winbackOffers" : [
 
@@ -112,7 +112,7 @@
           "productID" : "com.qinkun.kimicode.pro.yearly",
           "recurringSubscriptionPeriod" : "P1Y",
           "referenceName" : "MoonCode Pro Yearly",
-          "subscriptionGroupID" : "21509842",
+          "subscriptionGroupID" : "22691867",
           "type" : "RecurringSubscription",
           "winbackOffers" : [
 

@@ -115,7 +115,7 @@ enum ProPlan: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 @Observable
 final class ProStore {
-    nonisolated static let subscriptionGroupID = "21509842"
+    nonisolated static let subscriptionGroupID = "22691867"
     nonisolated static let monthlyProductID = "com.qinkun.kimicode.pro.monthly"
     nonisolated static let yearlyProductID = "com.qinkun.kimicode.pro.yearly"
     nonisolated static let allProductIDs = [monthlyProductID, yearlyProductID]
