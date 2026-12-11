@@ -700,6 +700,35 @@ struct ServerPromptItem: Decodable, Identifiable, Sendable {
 
 // MARK: - 会话运行态（composer 上的模式 / 模型 / 上下文圈）
 
+/// Agent 运行中发送消息的行为（Pro 权益）。
+enum RunningSendBehavior: String, CaseIterable, Identifiable, Sendable {
+    case queue
+    case steer
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .queue: "消息排队"
+        case .steer: "插话"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .queue: "将消息加入电脑端待发送队列，待当前回复完成后自动依次发送"
+        case .steer: "立即将消息插入当前执行中的轮次，引导 Agent 实时调整"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .queue: "mc-message-queue"
+        case .steer: "mc-message-steer"
+        }
+    }
+}
+
 /// 权限模式。标签与官方网页端 i18n 一致（注意 yolo 叫「必要时询问」、auto 才是「完全自动」）。
 enum PermissionMode: String, CaseIterable, Codable, Sendable, Identifiable {
     case manual, yolo, auto

@@ -97,6 +97,20 @@ extension KapServicing {
 
     func steerQueuedPrompts(_: [String], in _: String) async throws {}
 
+    func sessionSkills(_: String) async throws -> [SkillInfo] { [] }
+
+    func workspaceSkills(_: String) async throws -> [SkillInfo] { [] }
+
+    @discardableResult
+    func activateSkill(
+        _: String,
+        in _: String,
+        args _: String?,
+        attachments _: [PromptBody.Part]
+    ) async throws -> SkillActivationResponse {
+        throw KapError.http(status: 404, body: "")
+    }
+
     func pendingInteractions(_: String) async throws -> PendingInteractionList {
         throw KapError.http(status: 404, body: "")
     }
