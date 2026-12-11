@@ -492,9 +492,16 @@ struct PromptBody: Encodable, Sendable {
     var model: String?
     var thinking: String?
     var permissionMode: PermissionMode?
+    /// 插话或原生技能发送时附带的技能引用（与 kap-server `PromptSubmission.skills` 对齐）。
+    var skills: [SkillRef]? = nil
+
+    struct SkillRef: Encodable, Sendable {
+        let name: String
+        var args: String?
+    }
 
     enum CodingKeys: String, CodingKey {
-        case content, model, thinking
+        case content, model, thinking, skills
         case permissionMode = "permission_mode"
     }
 
@@ -535,15 +542,23 @@ struct PromptBody: Encodable, Sendable {
     }
 
     /// 附件在前、文字在后，与网页端一致。
-    static func make(text: String, images: [UploadedFile], files: [UploadedFile], config: AgentConfigPatch) -> Self {
+    static func make(
+        text: String,
+        images: [UploadedFile],
+        files: [UploadedFile],
+        config: AgentConfigPatch,
+        skills: [SkillRef]? = nil
+    ) -> Self {
         var parts = images.map(Part.image) + files.map(Part.file)
         if !text.isEmpty { parts.append(.text(text)) }
+        let normalizedSkills = skills?.isEmpty == false ? skills : nil
         // 空串服务端会拒（`thinking: Too small`），没选就不带。
         return .init(
             content: parts,
             model: config.model?.isEmpty == false ? config.model : nil,
             thinking: config.thinking?.isEmpty == false ? config.thinking : nil,
-            permissionMode: config.permissionMode
+            permissionMode: config.permissionMode,
+            skills: normalizedSkills
         )
     }
 }
@@ -557,6 +572,129 @@ struct PromptAccepted: Decodable, Sendable {
         case status
         case promptID = "prompt_id"
         case userMessageID = "user_message_id"
+    }
+}
+
+/// `GET /sessions/{id}/prompts` 响应：当前执行中的 prompt 与服务端排队中的 prompt 列表。
+struct PromptListResponse: Decodable, Sendable {
+    let active: ServerPromptItem?
+    let queued: [ServerPromptItem]
+
+    private enum CodingKeys: String, CodingKey {
+        case active, queued
+    }
+
+    init(active: ServerPromptItem?, queued: [ServerPromptItem]) {
+        self.active = active
+        self.queued = queued
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        active = try? c.decodeIfPresent(ServerPromptItem.self, forKey: .active)
+        let rawQueued = (try? c.decodeIfPresent([Lossy<ServerPromptItem>].self, forKey: .queued)) ?? []
+        queued = rawQueued.compactMap(\.value)
+    }
+}
+
+/// `GET /sessions/{id}/prompts` 中的单条 active / queued prompt。
+struct ServerPromptItem: Decodable, Identifiable, Sendable {
+    let promptID: String
+    let userMessageID: String?
+    let status: String?
+    let content: [ContentPart]
+    let createdAt: FlexibleDate?
+
+    var id: String { promptID }
+
+    struct ContentPart: Decodable, Sendable {
+        let type: String
+        let text: String?
+        let name: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case type, text, name
+        }
+
+        init(type: String, text: String? = nil, name: String? = nil) {
+            self.type = type
+            self.text = text
+            self.name = name
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            type = (try? c.decode(String.self, forKey: .type)) ?? ""
+            text = try? c.decodeIfPresent(String.self, forKey: .text)
+            name = try? c.decodeIfPresent(String.self, forKey: .name)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case status, content
+        case promptID = "prompt_id"
+        case userMessageID = "user_message_id"
+        case createdAt = "created_at"
+        case queuedAt = "queued_at"
+    }
+
+    init(
+        promptID: String,
+        userMessageID: String? = nil,
+        status: String? = nil,
+        content: [ContentPart] = [],
+        createdAt: FlexibleDate? = nil
+    ) {
+        self.promptID = promptID
+        self.userMessageID = userMessageID
+        self.status = status
+        self.content = content
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawPromptID = (try? c.decodeIfPresent(String.self, forKey: .promptID)) ?? ""
+        let rawUserMessageID = try? c.decodeIfPresent(String.self, forKey: .userMessageID)
+        let resolvedID = !rawPromptID.isEmpty ? rawPromptID : (rawUserMessageID ?? "")
+        guard !resolvedID.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .promptID, in: c, debugDescription: "缺少 prompt_id")
+        }
+        promptID = resolvedID
+        userMessageID = rawUserMessageID?.isEmpty == false ? rawUserMessageID : nil
+        status = try? c.decodeIfPresent(String.self, forKey: .status)
+        let rawContent = (try? c.decodeIfPresent([Lossy<ContentPart>].self, forKey: .content)) ?? []
+        content = rawContent.compactMap(\.value)
+        createdAt = (try? c.decodeIfPresent(FlexibleDate.self, forKey: .createdAt))
+            ?? (try? c.decodeIfPresent(FlexibleDate.self, forKey: .queuedAt))
+    }
+
+    /// 合并所有文本片段。
+    var text: String {
+        content
+            .filter { $0.type == "text" }
+            .compactMap(\.text)
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 附件片段数（image / file / video）。
+    var attachmentCount: Int {
+        content.count { part in
+            part.type == "image" || part.type == "file" || part.type == "video"
+        }
+    }
+
+    /// 附件名称（用于纯附件消息摘要）。
+    var attachmentNames: [String] {
+        content.compactMap { part in
+            switch part.type {
+            case "image": part.name?.isEmpty == false ? part.name : "图片"
+            case "video": part.name?.isEmpty == false ? part.name : "视频"
+            case "file": part.name?.isEmpty == false ? part.name : "文件"
+            default: nil
+            }
+        }
     }
 }
 

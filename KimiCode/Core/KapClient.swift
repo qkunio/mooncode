@@ -319,11 +319,69 @@ struct KapClient: Sendable {
         )
     }
 
-    // MARK: 发任务 / 打断
+    // MARK: 发任务 / 打断 / 队列
 
-    /// 发任务。App 不做排队：只在空闲时发（忙时 composer 只给「停止」）。
+    /// 发任务（运行中发送时服务端自动排队并返回 `status == "queued"`）。
     func sendPrompt(_ body: PromptBody, to sessionID: String) async throws -> PromptAccepted {
         try await post("sessions/\(sessionID)/prompts", body: body)
+    }
+
+    /// 查询服务端当前执行中与排队中的 prompt（`GET /sessions/{id}/prompts`）。
+    func listPrompts(in sessionID: String) async throws -> PromptListResponse {
+        try await get("sessions/\(sessionID)/prompts")
+    }
+
+    /// 将服务端已排队的 prompt 提前插入当前轮次：
+    /// 优先 `POST /sessions/{id}/prompts:steer { prompt_ids }`；遇 404/405 回退旧版 `POST /sessions/{id}/prompts/{id}:steer`。
+    /// 遇 40402（PROMPT_NOT_FOUND）表示该条刚轮到执行，视为成功。
+    func steerQueuedPrompts(_ promptIDs: [String], in sessionID: String) async throws {
+        guard !promptIDs.isEmpty else { return }
+        struct SteerBody: Encodable {
+            let promptIDs: [String]
+            enum CodingKeys: String, CodingKey { case promptIDs = "prompt_ids" }
+        }
+        do {
+            let _: JSONValue = try await post(
+                "sessions/\(sessionID)/prompts:steer",
+                body: SteerBody(promptIDs: promptIDs)
+            )
+            return
+        } catch let KapError.api(code, _) where code == 40402 {
+            return
+        } catch KapError.http(status: 404, body: _), KapError.http(status: 405, body: _) {
+        } catch let KapError.api(code, _) where code == KapErrorCode.notFound {
+        }
+
+        struct Empty: Encodable {}
+        for promptID in promptIDs {
+            do {
+                let _: JSONValue = try await post(
+                    "sessions/\(sessionID)/prompts/\(promptID):steer",
+                    body: Empty()
+                )
+            } catch let KapError.api(code, _) where code == 40402 {
+            }
+        }
+    }
+
+    /// 运行中插话：优先调用 KAP 1.0（2.7+）原生 `POST /sessions/{id}/steer`；
+    /// 旧版（2.0–2.6）无该路由时回退官方两步法：`POST /sessions/{id}/prompts` 拿到 `prompt_id` 后调用 `steerQueuedPrompts`。
+    func steerPrompt(_ body: PromptBody, to sessionID: String) async throws -> PromptAccepted {
+        do {
+            return try await post("sessions/\(sessionID)/steer", body: body)
+        } catch KapError.http(status: 404, body: _), KapError.http(status: 405, body: _) {
+        } catch let KapError.api(code, _) where code == KapErrorCode.notFound {
+        }
+
+        let accepted = try await sendPrompt(body, to: sessionID)
+        if accepted.status == "queued", let promptID = accepted.promptID, !promptID.isEmpty {
+            do {
+                try await steerQueuedPrompts([promptID], in: sessionID)
+            } catch KapError.http(status: 404, body: _), KapError.http(status: 405, body: _) {
+            } catch let KapError.api(code, _) where code == KapErrorCode.notFound {
+            }
+        }
+        return accepted
     }
 
     // MARK: Skills

@@ -34,12 +34,12 @@
       "id" : "21509842",
       "localizations" : [
         {
-          "description" : "解锁 MoonCode 高级功能：长按语音输入、Skills 快捷导入、桌面用量小组件与多款精选图标。",
+          "description" : "解锁 MoonCode 高级功能：消息排队与插话、长按语音输入、技能快捷导入、桌面用量小组件与多款精选图标。",
           "displayName" : "MoonCode Pro",
           "locale" : "zh_CN"
         },
         {
-          "description" : "Unlock MoonCode Pro: voice input, Skills picker, Kimi usage widgets, and alternate app icons.",
+          "description" : "Unlock MoonCode Pro: message queue & mid-run steer, voice input, Skills picker, Kimi usage widgets, and alternate app icons.",
           "displayName" : "MoonCode Pro",
           "locale" : "en_US"
         }

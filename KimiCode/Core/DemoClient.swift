@@ -127,6 +127,18 @@ extension DemoClient: KapServicing {
         await backend.sendPrompt(deviceID: deviceID, sessionID: sessionID, body: body)
     }
 
+    func steerPrompt(_ body: PromptBody, to sessionID: String) async throws -> PromptAccepted {
+        await backend.steerPrompt(deviceID: deviceID, sessionID: sessionID, body: body)
+    }
+
+    func listPrompts(in sessionID: String) async throws -> PromptListResponse {
+        await backend.listPrompts(deviceID: deviceID, sessionID: sessionID)
+    }
+
+    func steerQueuedPrompts(_ promptIDs: [String], in sessionID: String) async throws {
+        await backend.steerQueuedPrompts(deviceID: deviceID, sessionID: sessionID, promptIDs: promptIDs)
+    }
+
     func uploadFile(_ data: Data, name: String, mediaType: String) async throws -> UploadedFile {
         await backend.uploadFile(data, name: name, mediaType: mediaType)
     }
@@ -198,11 +210,21 @@ private actor DemoBackend {
         var endedAt: Date?
         var frames: [String] = []
         var attachments: [TranscriptAttachment] = []
+        var steered = false
+    }
+
+    private struct DemoQueuedPrompt {
+        let promptID: String
+        let userMessageID: String
+        let body: PromptBody
+        let createdAt: Date
     }
 
     private struct SessionData {
         var profile: Profile
         var turns: [DemoTurn] = []
+        /// 服务端队列：运行中经 `POST /prompts` 提交的消息按 FIFO 排队，当前轮结束后自动执行。
+        var queuedPrompts: [DemoQueuedPrompt] = []
         /// 已收到、还没到点出现的回复：`readyAt` 之前这一轮是 running，到点后落完。
         var replyReadyAt: Date?
         var seq = 1
@@ -233,8 +255,8 @@ private actor DemoBackend {
         return data
     }
 
-    /// 回复延迟这么久出现，让「正在执行…」有机会露出来。
-    private static let replyDelay: TimeInterval = 1.2
+    /// 回复延迟这么久出现，让「正在执行…」、运行中插话/排队与 3 秒 Pro 提示都有充足窗口体验。
+    private static let replyDelay: TimeInterval = 4.0
 
     // MARK: 侧栏
 
@@ -372,10 +394,159 @@ private actor DemoBackend {
     }
 
     func sendPrompt(deviceID: String, sessionID: String, body: PromptBody) -> PromptAccepted {
+        materializeReply(deviceID: deviceID, sessionID: sessionID)
         var state = state(for: deviceID)
         guard var data = state.data[sessionID] else {
             return DemoData.decode(#"{"prompt_id":"\#(UUID().uuidString)","status":"accepted"}"#)
         }
+        // 运行中收到普通 POST /prompts：与真实 kap-server 一致，进入服务端队列并返回 status="queued"。
+        if data.replyReadyAt != nil {
+            let promptID = UUID().uuidString
+            data.queuedPrompts.append(DemoQueuedPrompt(
+                promptID: promptID,
+                userMessageID: promptID,
+                body: body,
+                createdAt: Date()
+            ))
+            data.seq += 1
+            state.data[sessionID] = data
+            states[deviceID] = state
+            return DemoData.decode("""
+                {"prompt_id":"\(promptID)","user_message_id":"\(promptID)","status":"queued"}
+                """)
+        }
+        return launchTurn(deviceID: deviceID, sessionID: sessionID, body: body, promptID: UUID().uuidString, isSteer: false)
+    }
+
+    func steerPrompt(deviceID: String, sessionID: String, body: PromptBody) -> PromptAccepted {
+        materializeReply(deviceID: deviceID, sessionID: sessionID)
+        return launchTurn(deviceID: deviceID, sessionID: sessionID, body: body, promptID: UUID().uuidString, isSteer: true)
+    }
+
+    func listPrompts(deviceID: String, sessionID: String) -> PromptListResponse {
+        materializeReply(deviceID: deviceID, sessionID: sessionID)
+        guard let data = states[deviceID]?.data[sessionID] else {
+            return PromptListResponse(active: nil, queued: [])
+        }
+        let active: ServerPromptItem? = data.turns.last(where: { $0.state == "running" }).map { turn in
+            var parts: [ServerPromptItem.ContentPart] = turn.attachments.map { att in
+                let isImage = att.mediaType?.hasPrefix("image/") == true
+                return ServerPromptItem.ContentPart(type: isImage ? "image" : "file", name: att.name)
+            }
+            if !turn.prompt.isEmpty {
+                parts.append(ServerPromptItem.ContentPart(type: "text", text: turn.prompt))
+            }
+            return ServerPromptItem(
+                promptID: turn.promptID ?? turn.turnID,
+                userMessageID: turn.promptID,
+                status: "running",
+                content: parts,
+                createdAt: FlexibleDate(date: turn.startedAt)
+            )
+        }
+        let queued = data.queuedPrompts.map { item -> ServerPromptItem in
+            let parts = item.body.content.map { part -> ServerPromptItem.ContentPart in
+                switch part {
+                case let .text(value):
+                    ServerPromptItem.ContentPart(type: "text", text: value)
+                case let .image(file):
+                    ServerPromptItem.ContentPart(type: "image", name: file.name)
+                case let .file(file):
+                    ServerPromptItem.ContentPart(type: "file", name: file.name)
+                }
+            }
+            return ServerPromptItem(
+                promptID: item.promptID,
+                userMessageID: item.userMessageID,
+                status: "queued",
+                content: parts,
+                createdAt: FlexibleDate(date: item.createdAt)
+            )
+        }
+        return PromptListResponse(active: active, queued: queued)
+    }
+
+    func steerQueuedPrompts(deviceID: String, sessionID: String, promptIDs: [String]) {
+        materializeReply(deviceID: deviceID, sessionID: sessionID)
+        var state = state(for: deviceID)
+        guard var data = state.data[sessionID] else { return }
+        let requested = Set(promptIDs)
+        var matched: [DemoQueuedPrompt] = []
+        data.queuedPrompts.removeAll { item in
+            if requested.contains(item.promptID) {
+                matched.append(item)
+                return true
+            }
+            return false
+        }
+        guard !matched.isEmpty else { return }
+        state.data[sessionID] = data
+        states[deviceID] = state
+        for item in matched {
+            _ = launchTurn(
+                deviceID: deviceID,
+                sessionID: sessionID,
+                body: item.body,
+                promptID: item.promptID,
+                isSteer: true
+            )
+        }
+    }
+
+    private func launchTurn(
+        deviceID: String,
+        sessionID: String,
+        body: PromptBody,
+        promptID: String,
+        isSteer: Bool,
+        at now: Date = Date()
+    ) -> PromptAccepted {
+        var state = state(for: deviceID)
+        guard var data = state.data[sessionID] else {
+            return DemoData.decode(#"{"prompt_id":"\#(promptID)","status":"running"}"#)
+        }
+        var interruptedActiveTurn = false
+        if data.replyReadyAt != nil,
+           let runningIndex = data.turns.lastIndex(where: { $0.state == "running" }) {
+            let prevTurn = data.turns[runningIndex]
+            interruptedActiveTurn = isSteer
+            if isSteer {
+                data.turns[runningIndex].frames = [
+                    DemoData.textFrame(
+                        id: "\(prevTurn.turnID).f1",
+                        text: "已收到你的插话，正在按最新要求继续处理…"
+                    ),
+                ]
+            } else {
+                data.turns[runningIndex].frames = [
+                    DemoData.textFrame(
+                        id: "\(prevTurn.turnID).f1",
+                        text: DemoData.reply(to: prevTurn.prompt)
+                    ),
+                ]
+            }
+            data.turns[runningIndex].state = "completed"
+            data.turns[runningIndex].endedAt = now
+            data.replyReadyAt = nil
+        }
+
+        appendRunningTurn(to: &data, state: &state, sessionID: sessionID, body: body, promptID: promptID, steered: interruptedActiveTurn, at: now)
+        state.data[sessionID] = data
+        states[deviceID] = state
+        return DemoData.decode("""
+            {"prompt_id":"\(promptID)","user_message_id":"\(promptID)","status":"running"}
+            """)
+    }
+
+    private func appendRunningTurn(
+        to data: inout SessionData,
+        state: inout DeviceState,
+        sessionID: String,
+        body: PromptBody,
+        promptID: String,
+        steered: Bool,
+        at now: Date
+    ) {
         let text = body.content.compactMap { part -> String? in
             if case let .text(value) = part { return value }
             return nil
@@ -387,7 +558,6 @@ private actor DemoBackend {
         if let permission = body.permissionMode { data.profile.permission = permission }
 
         let ordinal = data.turns.count + 1
-        let promptID = UUID().uuidString
         let turnID = "t_\(ordinal)"
         let attachments = body.content.enumerated().compactMap { index, part -> TranscriptAttachment? in
             let file: UploadedFile
@@ -406,12 +576,12 @@ private actor DemoBackend {
             promptID: promptID,
             prompt: text,
             state: "running",
-            startedAt: Date(),
-            attachments: attachments
+            startedAt: now,
+            attachments: attachments,
+            steered: steered
         ))
-        data.replyReadyAt = Date().addingTimeInterval(Self.replyDelay)
+        data.replyReadyAt = now.addingTimeInterval(Self.replyDelay)
         data.seq += 1
-        state.data[sessionID] = data
 
         // 侧栏标题跟着最后一条 prompt 走（与真机的 displayTitle 规则一致）。
         if let index = state.sessions.firstIndex(where: { $0.id == sessionID }) {
@@ -419,13 +589,9 @@ private actor DemoBackend {
             state.sessions[index] = DemoData.session(
                 id: old.id, workspaceID: old.workspaceID ?? "", title: old.title,
                 lastPrompt: display, cwd: old.metadata?.cwd ?? "",
-                at: old.createdAt?.date ?? Date()
+                at: old.createdAt?.date ?? now
             )
         }
-        states[deviceID] = state
-        return DemoData.decode("""
-            {"prompt_id":"\(promptID)","user_message_id":"\(promptID)","status":"accepted"}
-            """)
     }
 
     func undo(deviceID: String, sessionID: String, count: Int) {
@@ -472,31 +638,54 @@ private actor DemoBackend {
 
     // MARK: 回复落地
 
-    /// 到点的回复把 running 的那一轮补完：思考 + 正文，turn 完成。
+    /// 到点的回复把 running 的那一轮补完：思考 + 正文，turn 完成；若服务端队列非空则自动推进下一条。
     private func materializeReply(deviceID: String, sessionID: String) {
         guard var state = states[deviceID],
-              var data = state.data[sessionID],
-              let readyAt = data.replyReadyAt,
-              Date() >= readyAt,
-              let index = data.turns.indices.last,
-              data.turns[index].state == "running" else { return }
-        let text = data.turns[index].prompt
-        let turnID = data.turns[index].turnID
+              var data = state.data[sessionID] else { return }
         let now = Date()
-        data.turns[index].frames = [
-            DemoData.thinkingFrame(
-                id: "\(turnID).f1",
-                text: "对方在体验模式里说了「\(text)」。这里没有真正的模型在背后，我只需要友好地回应。"
-            ),
-            DemoData.textFrame(
-                id: "\(turnID).f2",
-                text: DemoData.reply(to: text)
-            ),
-        ]
-        data.turns[index].state = "completed"
-        data.turns[index].endedAt = now
-        data.replyReadyAt = nil
-        data.seq += 1
+        var changed = false
+        while let readyAt = data.replyReadyAt,
+              now >= readyAt,
+              let index = data.turns.indices.last,
+              data.turns[index].state == "running" {
+            let text = data.turns[index].prompt
+            let turnID = data.turns[index].turnID
+            let steered = data.turns[index].steered
+            let replyText = steered
+                ? "已收到你的插话「\(text)」，已按最新要求调整并处理完成！"
+                : DemoData.reply(to: text)
+            data.turns[index].frames = [
+                DemoData.thinkingFrame(
+                    id: "\(turnID).f1",
+                    text: steered
+                        ? "用户在执行过程中插话补充了「\(text)」。我立刻调整思路并给出回复。"
+                        : "对方在体验模式里说了「\(text)」。这里没有真正的模型在背后，我只需要友好地回应。"
+                ),
+                DemoData.textFrame(
+                    id: "\(turnID).f2",
+                    text: replyText
+                ),
+            ]
+            data.turns[index].state = "completed"
+            data.turns[index].endedAt = readyAt
+            data.replyReadyAt = nil
+            data.seq += 1
+            changed = true
+
+            if !data.queuedPrompts.isEmpty {
+                let next = data.queuedPrompts.removeFirst()
+                appendRunningTurn(
+                    to: &data,
+                    state: &state,
+                    sessionID: sessionID,
+                    body: next.body,
+                    promptID: next.promptID,
+                    steered: false,
+                    at: readyAt
+                )
+            }
+        }
+        guard changed else { return }
         state.data[sessionID] = data
         states[deviceID] = state
     }
@@ -945,7 +1134,7 @@ extension DemoData {
             let parts = trimmed.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
             if let skillName = parts.first {
                 let extra = parts.count > 1 ? "\n\n附加说明：「\(parts[1])」" : ""
-                return "已激活技能 **`/\(skillName)`**，正在按照该 Skill 的指令规范为你处理。\(extra)\n\n（当前为本地体验模式，登录 Kimi 账号并连接电脑即可执行真实的电脑端 Skills。）"
+                return "已激活技能 **`/\(skillName)`**，正在按照该技能的指令规范为你处理。\(extra)\n\n（当前为本地体验模式，登录 Kimi 账号并连接电脑即可执行真实的电脑端技能。）"
             }
         }
         return "看起来你输入了「\(text)」，很高兴认识你，来和我交流体验吧！"

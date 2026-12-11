@@ -158,8 +158,8 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				A1000000000000000000111 /* KimiCodeWidget */,
 				A1000000000000000000110 /* Shared */,
+				A1000000000000000000111 /* KimiCodeWidget */,
 			);
 			name = KimiCodeWidget;
 			productName = KimiCodeWidget;

@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 ///   - ＋        菜单：图片（当前模型不收图时禁用）/ 文件
 ///   - 权限图标  与网页端同三档：始终询问 / 必要时询问 / 完全自动，文字只在菜单里出现
 ///   - K3 Low    模型与思考强度
-///   - ↑ / ■     发送；忙且没输入时变成停止
+///   - ↑ / ■     发送；忙时非 Pro 仅停止，Pro 有输入内容时切换为发送（排队 / 插话）
 struct ComposerView: View {
     let chat: ChatModel
     @Binding var draft: String
@@ -37,65 +37,50 @@ struct ComposerView: View {
 
     private var currentModel: ModelInfo? { app.model(withID: chat.config.modelID) }
 
-    /// 不做排队：本轮在跑时只能停止，不能再发。
+    /// 输入框中是否存在可发送内容（文字、附件或已选技能）。
+    private var hasComposerContent: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !chat.attachments.isEmpty
+            || chat.selectedSkill != nil
+    }
+
+    /// Agent 运行中：非 Pro 始终显示停止；Pro 仅在输入区为空时显示停止，有内容时切换为发送。
+    private var showsStopButton: Bool {
+        chat.isBusy && !(app.pro.isPro && hasComposerContent)
+    }
+
     private var canSend: Bool {
-        !chat.isBusy && !voice.isActive
-            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || !chat.attachments.isEmpty
-                || chat.selectedSkill != nil)
+        !voice.isActive && hasComposerContent && (!chat.isBusy || app.pro.isPro)
     }
 
     private var allowsVoiceHold: Bool {
-        !isFocused && !chat.isBusy
+        !isFocused && (!chat.isBusy || app.pro.isPro)
     }
 
-    /// 输入框以 `/` 开头且为单行无空格时展示斜杠 Skills 候选项。
-    private var slashSkillQuery: String? {
-        guard !chat.isBusy, chat.selectedSkill == nil else { return nil }
-        guard draft.hasPrefix("/"), !draft.contains("\n"), !draft.contains(" ") else { return nil }
-        return String(draft.dropFirst())
+    /// 斜杠技能候选浮层展示时收起上方透明下滑区，避免与浮层之间多出空隙。
+    private var isShowingSlashSuggestions: Bool {
+        (!chat.isBusy || app.pro.isPro) && chat.selectedSkill == nil && !voice.isCapturing
+            && draft.hasPrefix("/") && !draft.contains("\n") && !draft.contains(" ")
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            if let query = slashSkillQuery, !voice.isCapturing {
-                SlashSkillSuggestionsBar(
-                    query: query,
-                    skills: chat.skills,
-                    isLoading: chat.isLoadingSkills,
-                    isPro: app.pro.isPro,
-                    onUnlockPro: {
-                        isFocused = false
-                        app.pro.presentPaywall(for: .skills)
-                    },
-                    onSelect: selectSlashSkill
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+        VStack(spacing: 0) {
+            if isFocused && !isShowingSlashSuggestions {
+                Color.clear
+                    .frame(height: inputCardHeight / 5)
+                    .contentShape(.rect)
+                    .gesture(
+                        DragGesture(minimumDistance: 12)
+                            .onEnded { value in
+                                guard value.translation.height > 12,
+                                      value.translation.height > abs(value.translation.width) * 1.5 else { return }
+                                isFocused = false
+                            }
+                    )
+                    .accessibilityHidden(true)
             }
 
-            VStack(spacing: 0) {
-                if isFocused {
-                    Color.clear
-                        .frame(height: inputCardHeight / 5)
-                        .contentShape(.rect)
-                        .gesture(
-                            DragGesture(minimumDistance: 12)
-                                .onEnded { value in
-                                    guard value.translation.height > 12,
-                                          value.translation.height > abs(value.translation.width) * 1.5 else { return }
-                                    isFocused = false
-                                }
-                        )
-                        .accessibilityHidden(true)
-                }
-                inputCard
-            }
-        }
-        .animation(.snappy(duration: 0.22), value: slashSkillQuery != nil)
-        .onChange(of: slashSkillQuery != nil) { _, active in
-            if active && app.pro.isPro {
-                Task { await chat.loadSkills() }
-            }
+            inputCard
         }
     }
 
@@ -357,7 +342,7 @@ struct ComposerView: View {
                 attachmentCard("图片", symbol: "mc-photo", source: .photo)
                     .disabled(currentModel.map { !$0.acceptsImages } ?? false)
                 attachmentCard("文件", symbol: "mc-file-preview", source: .file)
-                attachmentCard("Skills", symbol: "mc-skill-bolt", source: .skills, showsProBadge: !app.pro.isPro)
+                attachmentCard("技能", symbol: "mc-skill-bolt", source: .skills, showsProBadge: !app.pro.isPro)
             }
         }
         .padding(24)
@@ -399,11 +384,7 @@ struct ComposerView: View {
     // MARK: 输入区（长按输入框直接进入语音识别）
 
     private var inputArea: some View {
-        let placeholder = if let skill = chat.selectedSkill {
-            "补充 /\(skill.name) 参数（可选）…"
-        } else {
-            "让 Kimi 做点什么…"
-        }
+        let placeholder = "发消息或按住说话"
         return TextField(
             placeholder,
             text: $draft,
@@ -467,11 +448,6 @@ struct ComposerView: View {
         .background(Palette.kimi.opacity(0.12), in: .capsule)
     }
 
-    private func selectSlashSkill(_ skill: SkillInfo) {
-        chat.selectedSkill = skill
-        draft = ""
-    }
-
     private func startVoiceCapture() {
         guard allowsVoiceHold, !voice.isActive else { return }
         guard app.pro.requirePro(for: .voiceInput) else { return }
@@ -482,8 +458,14 @@ struct ComposerView: View {
             switch action {
             case .send:
                 if chat.isBusy {
-                    draft = combined
-                    voice.showNotice("当前任务运行中，语音已填入输入框")
+                    if app.pro.isPro {
+                        let behavior = app.pro.runningSendBehavior
+                        draft = ""
+                        Task { await chat.send(combined, runningBehavior: behavior) }
+                    } else {
+                        draft = combined
+                        voice.showNotice("当前任务运行中，语音已填入输入框")
+                    }
                 } else {
                     draft = ""
                     Task { await chat.send(combined) }
@@ -510,38 +492,44 @@ struct ComposerView: View {
         return effort.effortLabel
     }
 
-    @ViewBuilder
-    private var sendButton: some View {
-        if chat.isBusy {
-            Button {
-                Task { await chat.abort() }
-            } label: {
-                MoonIcon("mc-stop", size: 16)
-                    .frame(width: 30, height: 30)
-                    .padding(4)
-                    .foregroundStyle(.white)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.tint(Palette.kimi), in: .circle)
-            .accessibilityLabel("停止")
-        } else {
-            Button {
-                let text = draft
-                draft = ""
-                Task { await chat.send(text) }
-            } label: {
-                MoonIcon("mc-arrow-up", size: 18)
-                    .frame(width: 30, height: 30)
-                    .padding(4)
-                    .foregroundStyle(.white)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.tint(Palette.kimi), in: .circle)
-            .disabled(!canSend)
-            .accessibilityLabel("发送")
+    private var sendAccessibilityLabel: String {
+        if showsStopButton { return "停止" }
+        if chat.isBusy && app.pro.isPro {
+            return app.pro.runningSendBehavior == .queue ? "加入排队" : "插话发送"
         }
+        return "发送"
+    }
+
+    private var sendButton: some View {
+        Button {
+            if showsStopButton {
+                Task { await chat.abort() }
+            } else {
+                let text = draft
+                let behavior: RunningSendBehavior? = app.pro.isPro ? app.pro.runningSendBehavior : nil
+                draft = ""
+                Task { await chat.send(text, runningBehavior: behavior) }
+            }
+        } label: {
+            ZStack {
+                if showsStopButton {
+                    MoonIcon("mc-stop", size: 16)
+                        .transition(.scale(scale: 0.65).combined(with: .opacity))
+                } else {
+                    MoonIcon("mc-arrow-up", size: 18)
+                        .transition(.scale(scale: 0.65).combined(with: .opacity))
+                }
+            }
+            .frame(width: 30, height: 30)
+            .padding(4)
+            .foregroundStyle(.white)
+            .contentShape(.circle)
+            .animation(.snappy(duration: 0.2), value: showsStopButton)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(Palette.kimi), in: .circle)
+        .disabled(!showsStopButton && !canSend)
+        .accessibilityLabel(sendAccessibilityLabel)
     }
 
     // MARK: 图片

@@ -45,8 +45,14 @@ protocol KapServicing: Sendable {
     func undo(_ sessionID: String, turnID: String) async throws
     func createSession(in workspace: Workspace, agentConfig: AgentConfigPatch) async throws -> SessionSummary
 
-    // 发任务 / 打断
+    // 发任务 / 打断 / 队列
     func sendPrompt(_ body: PromptBody, to sessionID: String) async throws -> PromptAccepted
+    /// 运行中插话：优先调用 2.7+ 原生 `POST /sessions/{id}/steer`，旧版回退 `/prompts` + `/prompts:steer`。
+    func steerPrompt(_ body: PromptBody, to sessionID: String) async throws -> PromptAccepted
+    /// 查询服务端执行中与排队中的 prompt（`GET /sessions/{id}/prompts`）。
+    func listPrompts(in sessionID: String) async throws -> PromptListResponse
+    /// 将服务端已排队的 prompt 提前插入当前轮次（`POST /sessions/{id}/prompts:steer`）。
+    func steerQueuedPrompts(_ promptIDs: [String], in sessionID: String) async throws
     func uploadFile(_ data: Data, name: String, mediaType: String) async throws -> UploadedFile
     func attachmentData(_ source: AttachmentSource, sessionID: String) async throws -> Data
     func abort(_ sessionID: String) async throws
@@ -80,6 +86,16 @@ extension KapClient: KapServicing {}
 
 extension KapServicing {
     func serverMeta() async throws -> ServerMeta? { nil }
+
+    func steerPrompt(_ body: PromptBody, to sessionID: String) async throws -> PromptAccepted {
+        try await sendPrompt(body, to: sessionID)
+    }
+
+    func listPrompts(in _: String) async throws -> PromptListResponse {
+        PromptListResponse(active: nil, queued: [])
+    }
+
+    func steerQueuedPrompts(_: [String], in _: String) async throws {}
 
     func pendingInteractions(_: String) async throws -> PendingInteractionList {
         throw KapError.http(status: 404, body: "")

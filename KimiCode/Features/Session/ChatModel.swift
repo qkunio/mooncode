@@ -31,6 +31,52 @@ struct ComposerConfig: Codable, Equatable, Sendable {
     }
 }
 
+/// 服务端排队中的消息（来自 `GET /sessions/{id}/prompts`，含提交中的短暂本地占位项）。
+struct QueuedPrompt: Identifiable, Hashable, Sendable {
+    /// 服务端 `prompt_id`（本地提交中尚未拿到回执时为临时占位 id）。
+    let id: String
+    /// 提取出的正文文本（已去除首尾空白；纯附件消息可能为空）。
+    let text: String
+    /// 附件数量（图片 / 文件 / 视频）。
+    let attachmentCount: Int
+    /// 可选技能名（不含前导 `/`）。
+    let skillName: String?
+    let createdAt: Date?
+    /// `true` 表示 `POST /prompts` 仍在上传/发送中，尚未拿到服务端 `prompt_id`。
+    let isPending: Bool
+    private let fallbackAttachmentSummary: String?
+
+    init(
+        id: String,
+        text: String,
+        attachmentCount: Int = 0,
+        skillName: String? = nil,
+        createdAt: Date? = nil,
+        isPending: Bool = false,
+        fallbackAttachmentSummary: String? = nil
+    ) {
+        self.id = id
+        self.text = text
+        self.attachmentCount = attachmentCount
+        self.skillName = skillName
+        self.createdAt = createdAt
+        self.isPending = isPending
+        self.fallbackAttachmentSummary = fallbackAttachmentSummary
+    }
+
+    /// 供队列管理页展示的简洁摘要。
+    var displaySummary: String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if let skillName, !skillName.isEmpty { return "/\(skillName)" }
+        if let fallbackAttachmentSummary, !fallbackAttachmentSummary.isEmpty {
+            return fallbackAttachmentSummary
+        }
+        if attachmentCount > 0 { return "[\(attachmentCount) 个附件]" }
+        return "空消息"
+    }
+}
+
 /// 主页正在看的那条对话。
 ///
 /// 两种形态：
@@ -42,7 +88,7 @@ struct ComposerConfig: Codable, Equatable, Sendable {
 ///   - 是否在跑：新版读全量 agent.status / agent.compacting；旧版用 transcript meta / turn，重试读 step.retry 或旧 phase
 ///   - 配置与用量：新版读全量 agent / context（2.5–2.6 为 usage）；旧版回退到 REST status 与 transcript meta
 ///   - 权限确认、提问：2.7+ 支持 `GET /interactions` + `interaction` 帧与统一回写；2.4–2.6 用 `interaction` 帧；旧版用 REST pending 列表与旧回写
-///   - 只做「发送」和「停止」：忙时不发（不排队），停止走 2.7+ `:cancel`（旧版回退 `:abort`）
+///   - 运行中支持 Pro 原生服务端排队（`POST /prompts` + `GET /prompts` + `POST /prompts:steer`）与插话（2.7+ 原生 `/steer`，旧版 `/prompts` + `/prompts:steer`）；停止走 2.7+ `:cancel`（旧版回退 `:abort`）
 @MainActor
 @Observable
 final class ChatModel {
@@ -104,6 +150,11 @@ final class ChatModel {
 
     /// 正在发送但还没出现在正文里的用户消息，先乐观显示。
     private(set) var optimisticPrompts: [OptimisticPrompt] = []
+    /// 服务端排队中的消息（同步自 `GET /sessions/{id}/prompts`，含提交中的短暂占位项）。
+    private(set) var queuedPrompts: [QueuedPrompt] = []
+    private(set) var isRefreshingQueue = false
+    /// 用户主动触发发送（普通发送 / 插话 / 立即发送排队消息）的递增序号，供 UI 识别用户本次发起的运行态。
+    private(set) var userSendSequence = 0
 
     enum ConnectionState: Sendable, Equatable {
         case idle
@@ -119,10 +170,19 @@ final class ChatModel {
         let attachments: [Attachment]
         var skill: SkillInfo? = nil
         var skillArgs: String? = nil
+        var wasSteer = false
         var attachmentCount: Int { attachments.count }
         var promptID: String?
         var userMessageID: String?
+        /// 服务端返回成功但未提供 promptID/userMessageID（如 activateSkill 或旧版无回执响应）时，在下次正文更新或轮次结束时自动清理，避免永久残留并阻塞流式节拍器。
+        var submittedWithoutReceipt = false
+        var submittedAtRevision = 0
         var failed = false
+    }
+
+    private enum SubmitMode {
+        case normal
+        case steer
     }
 
     private let client: any KapServicing
@@ -185,9 +245,17 @@ final class ChatModel {
     /// 连续收到「空快照」的次数，用来退避重拉（网页端 `emptyResetRetries`）。
     @ObservationIgnored private var emptyResetRetries = 0
     @ObservationIgnored private let interactionRefresh = RefreshScheduler()
+    @ObservationIgnored private let queueRefresh = RefreshScheduler()
     @ObservationIgnored private let transcriptReload = RefreshScheduler()
     @ObservationIgnored private let seqReporter = RefreshScheduler()
     @ObservationIgnored private var pendingReportedSeq: Int?
+    @ObservationIgnored private var activeSendCount = 0
+    @ObservationIgnored private var sessionCreationTask: Task<SessionSummary, any Error>?
+    @ObservationIgnored private var serverQueuedPrompts: [QueuedPrompt] = []
+    @ObservationIgnored private var pendingQueuedPrompts: [QueuedPrompt] = []
+    @ObservationIgnored private var knownQueuedSkillNames: [String: String] = [:]
+    @ObservationIgnored private var queueRefreshSequence = 0
+    @ObservationIgnored private var transcriptRevision = 0
     @ObservationIgnored private let attachmentCache: NSCache<NSString, NSData> = {
         let cache = NSCache<NSString, NSData>()
         cache.totalCostLimit = 32 * 1024 * 1024
@@ -255,6 +323,8 @@ final class ChatModel {
 
     /// 统一收敛派生运行态，只在值实际改变时通知 SwiftUI，避免流式输出期间无关视图重绘。
     private func syncDerivedState() {
+        let wasWorking = isWorking
+
         let nextHasMore = transcript.hasMoreOlder
         if hasMoreOlder != nextHasMore { hasMoreOlder = nextHasMore }
 
@@ -274,6 +344,12 @@ final class ChatModel {
 
         let nextTurnEnd = computeLastTurnEnd(working: nextWorking)
         if lastTurnEnd != nextTurnEnd { lastTurnEnd = nextTurnEnd }
+
+        if wasWorking, !nextWorking {
+            if optimisticPrompts.contains(where: { $0.submittedWithoutReceipt && !$0.failed }) {
+                reconcileOptimisticPrompts()
+            }
+        }
     }
 
     private func transcriptCompactingFlag() -> Bool {
@@ -415,6 +491,9 @@ final class ChatModel {
             scheduleTranscriptReload(after: .zero)
         } else {
             await stream?.reconnectIfStale()
+            if sessionID != nil {
+                scheduleQueueRefresh(after: .zero)
+            }
         }
     }
 
@@ -428,8 +507,11 @@ final class ChatModel {
         backgroundTask = nil
         awaitingTurnTimeout?.cancel()
         awaitingTurnTimeout = nil
+        sessionCreationTask?.cancel()
+        sessionCreationTask = nil
         endBackgroundTime()
         interactionRefresh.cancel()
+        queueRefresh.cancel()
         transcriptReload.cancel()
         seqReporter.cancel()
         let stream = stream
@@ -488,6 +570,7 @@ final class ChatModel {
                 conversation = nil
                 transcript = TranscriptState(page: loaded)
             }
+            transcriptRevision += 1
             pacer.reset(clearLiveStream: true)
             rebuild()
             // 正文一到就撤骨架：后面的 status / 确认拉取还在路上，不该挡着已到的内容。
@@ -495,7 +578,9 @@ final class ChatModel {
             isRefreshingStale = false
             if let seq = transcript.seq { await stream?.noteTranscriptSeq(sessionID, seq: seq) }
             if let status = try await status, !usesStateStream { apply(status) }
-            await refreshInteractions()
+            async let interactionsSync: Void = refreshInteractions()
+            async let queueSync: Void = refreshQueue()
+            _ = await (interactionsSync, queueSync)
 
             // 没有事件流的后端（体验模式）不会推增量：一轮还在跑时自己轮询，直到它落完。
             if !liveUpdates, transcript.isTurnActive {
@@ -601,13 +686,20 @@ final class ChatModel {
 
     private func apply(_ state: SessionAgentState) {
         let wasWorking = isWorking
+        let wasServerWorking = agentState?.isWorking == true
         usesStateStream = true
         agentState = state
+        if awaitingTurn, state.isWorking || wasServerWorking {
+            setAwaitingTurn(false)
+        }
         syncDerivedState()
         // 轮次刚从运行切到空闲：立即把实时槽位落回 entries，页脚与最终文本一步到位。
         if wasWorking, !isWorking, pacer.currentAnchor != nil || pacer.hasPendingWork {
             pacer.reset(clearLiveStream: true)
             rebuild(allowLiveStream: false)
+        }
+        if wasWorking != isWorking || wasServerWorking != state.isWorking {
+            scheduleQueueRefresh()
         }
         guard !holdsLocalConfig else { return }
         let nextConfig = ComposerConfig(
@@ -668,16 +760,33 @@ final class ChatModel {
         // 按服务端收据确认，不能用正文相同来判断；纯图片和重复文字也必须能对应上。
         var known = Set<String>()
         for item in transcript.items {
-            if case let .turn(turn) = item, let id = turn.triggerPromptId {
-                known.insert(id)
+            if case let .turn(turn) = item {
+                if let id = turn.triggerPromptId {
+                    known.insert(id)
+                }
+                for step in turn.steps {
+                    for frame in step.frames {
+                        if let ids = frame.promptIds {
+                            known.formUnion(ids)
+                        }
+                    }
+                }
             }
         }
         for prompt in transcript.prompts.values {
             known.insert(prompt.promptId)
             if let userMessageId = prompt.userMessageId { known.insert(userMessageId) }
         }
+        let serverActive = agentState?.isWorking ?? transcript.isTurnActive
         optimisticPrompts.removeAll { prompt in
-            !prompt.failed && [prompt.promptID, prompt.userMessageID].compactMap { $0 }.contains(where: known.contains)
+            guard !prompt.failed else { return false }
+            if [prompt.promptID, prompt.userMessageID].compactMap({ $0 }).contains(where: known.contains) {
+                return true
+            }
+            if prompt.submittedWithoutReceipt {
+                return transcriptRevision > prompt.submittedAtRevision || (!serverActive && !isSending)
+            }
+            return false
         }
     }
 
@@ -690,9 +799,9 @@ final class ChatModel {
         guard value else { return }
         awaitingTurnTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(15))
-            guard !Task.isCancelled else { return }
-            self?.awaitingTurn = false
-            self?.syncDerivedState()
+            guard let self, !Task.isCancelled else { return }
+            self.awaitingTurn = false
+            self.syncDerivedState()
         }
     }
 
@@ -813,12 +922,297 @@ final class ChatModel {
         }
     }
 
-    /// 发送。不做排队：本轮还在跑时直接忽略（composer 此时只显示「停止」）。
-    func send(_ text: String) async {
-        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        var pending = attachments
+    /// 发送消息：
+    /// - 空闲时直接发送（忽略 `runningBehavior`）。
+    /// - 运行中时：按 `runningBehavior` 决定插话（`.steer`）、加入服务端排队（`.queue`）或忽略（`nil`）。
+    func send(_ text: String, runningBehavior: RunningSendBehavior? = nil) async {
+        if isWorking {
+            switch runningBehavior {
+            case .steer:
+                await steer(text)
+            case .queue:
+                await enqueue(text)
+            case nil:
+                return
+            }
+            return
+        }
+        guard let optimistic = makeOptimisticPrompt(
+            text: text,
+            attachments: attachments,
+            skill: selectedSkill,
+            wasSteer: false
+        ) else { return }
+
+        userSendSequence += 1
+        optimisticPrompts.append(optimistic)
+        attachments = []
+        selectedSkill = nil
+        await submit(optimistic, mode: .normal)
+    }
+
+    /// 运行中排队：直接提交到服务端 `POST /sessions/{id}/prompts`（由电脑端 Kimi Code 持久化排队执行）。
+    /// 排队期间不向聊天正文插入 `OptimisticPrompt`，改为同步展示在 `queuedPrompts` 中。
+    func enqueue(_ text: String) async {
+        guard isWorking else {
+            await send(text)
+            return
+        }
+        let rawTrimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawAttachments = attachments
         let skill = selectedSkill
-        guard !trimmed.isEmpty || !pending.isEmpty || skill != nil, !isWorking else { return }
+        guard let prepared = makeOptimisticPrompt(
+            text: text,
+            attachments: rawAttachments,
+            skill: skill,
+            wasSteer: false
+        ) else { return }
+
+        let pendingID = "pending-\(UUID().uuidString)"
+        let attachmentNames = rawAttachments.compactMap { attachment -> String? in
+            switch attachment {
+            case .image: "图片"
+            case let .file(_, name, _, _): name
+            case let .mention(_, entry): entry.name
+            }
+        }
+        let placeholder = QueuedPrompt(
+            id: pendingID,
+            text: rawTrimmed,
+            attachmentCount: rawAttachments.count,
+            skillName: skill?.name,
+            createdAt: Date(),
+            isPending: true,
+            fallbackAttachmentSummary: attachmentNames.isEmpty ? nil : attachmentNames.joined(separator: "、")
+        )
+
+        attachments = []
+        selectedSkill = nil
+        pendingQueuedPrompts.append(placeholder)
+        syncQueuedPrompts()
+
+        do {
+            let revisionBeforeSubmit = transcriptRevision
+            let sessionID = try await ensureSession()
+            let uploaded = try await uploadAttachments(prepared.attachments)
+            let skillRefs = prepared.skill.map {
+                [PromptBody.SkillRef(name: $0.name, args: prepared.skillArgs?.isEmpty == false ? prepared.skillArgs : nil)]
+            }
+            let body = PromptBody.make(
+                text: prepared.text,
+                images: uploaded.images,
+                files: uploaded.files,
+                config: config.patch,
+                skills: skillRefs
+            )
+            let accepted: PromptAccepted
+            do {
+                accepted = try await client.sendPrompt(body, to: sessionID)
+            } catch let KapError.api(code, _) where code == KapErrorCode.validationFailed && skillRefs != nil {
+                accepted = try await client.sendPrompt(
+                    .make(text: prepared.text, images: uploaded.images, files: uploaded.files, config: config.patch),
+                    to: sessionID
+                )
+            }
+
+            pendingQueuedPrompts.removeAll { $0.id == pendingID }
+
+            if accepted.status == "queued" {
+                let resolvedID = accepted.promptID?.isEmpty == false
+                    ? accepted.promptID!
+                    : (accepted.userMessageID?.isEmpty == false ? accepted.userMessageID! : pendingID)
+                if let skillName = skill?.name {
+                    knownQueuedSkillNames[resolvedID] = skillName
+                }
+                let confirmed = QueuedPrompt(
+                    id: resolvedID,
+                    text: rawTrimmed,
+                    attachmentCount: rawAttachments.count,
+                    skillName: skill?.name,
+                    createdAt: placeholder.createdAt,
+                    isPending: resolvedID == pendingID,
+                    fallbackAttachmentSummary: attachmentNames.isEmpty ? nil : attachmentNames.joined(separator: "、")
+                )
+                if !serverQueuedPrompts.contains(where: { $0.id == resolvedID }) {
+                    serverQueuedPrompts.append(confirmed)
+                }
+                syncQueuedPrompts()
+                onPromptSent(sessionID, prepared.text)
+                holdsLocalConfig = false
+                await refreshQueue()
+            } else {
+                // 请求到达服务端时上一轮恰好结束，服务端已直接开始执行。
+                syncQueuedPrompts()
+                var launched = prepared
+                launched.promptID = accepted.promptID
+                launched.userMessageID = accepted.userMessageID
+                if accepted.promptID == nil && accepted.userMessageID == nil {
+                    launched.submittedWithoutReceipt = true
+                    launched.submittedAtRevision = revisionBeforeSubmit
+                }
+                userSendSequence += 1
+                optimisticPrompts.append(launched)
+                onPromptSent(sessionID, prepared.text)
+                holdsLocalConfig = false
+                setAwaitingTurn(true)
+                rebuild()
+                scheduleOfflineReload()
+            }
+        } catch {
+            pendingQueuedPrompts.removeAll { $0.id == pendingID }
+            syncQueuedPrompts()
+            presentError(error)
+        }
+    }
+
+    /// 运行中插话：立即将当前输入（含待发附件与已选技能）插话发送到当前会话；空闲时退化为普通发送。
+    func steer(_ text: String) async {
+        let shouldSteer = isWorking
+        guard let optimistic = makeOptimisticPrompt(
+            text: text,
+            attachments: attachments,
+            skill: selectedSkill,
+            wasSteer: shouldSteer
+        ) else { return }
+
+        userSendSequence += 1
+        optimisticPrompts.append(optimistic)
+        attachments = []
+        selectedSkill = nil
+        await submit(optimistic, mode: shouldSteer ? .steer : .normal)
+    }
+
+    /// 从服务端同步当前会话的排队消息（`GET /sessions/{id}/prompts`）。
+    func refreshQueue() async {
+        guard let sessionID else {
+            if !serverQueuedPrompts.isEmpty {
+                serverQueuedPrompts = []
+                syncQueuedPrompts()
+            }
+            return
+        }
+        queueRefreshSequence += 1
+        let seq = queueRefreshSequence
+        isRefreshingQueue = true
+        defer {
+            if queueRefreshSequence == seq {
+                isRefreshingQueue = false
+            }
+        }
+        do {
+            let response = try await client.listPrompts(in: sessionID)
+            guard queueRefreshSequence == seq, self.sessionID == sessionID else { return }
+            let validIDs = Set(response.queued.map(\.promptID))
+            knownQueuedSkillNames = knownQueuedSkillNames.filter { validIDs.contains($0.key) }
+            serverQueuedPrompts = response.queued.map(queuedPrompt(from:))
+            syncQueuedPrompts()
+        } catch {
+            // 后台队列同步静默容错（如旧服务端 404 或切换会话取消），不干扰正文阅读。
+        }
+    }
+
+    /// 立即发送服务端队列中的指定消息：调用 `POST /sessions/{id}/prompts:steer` 并刷新队列。
+    func sendQueuedPromptImmediately(_ id: String) async {
+        guard let sessionID else { return }
+        guard let index = serverQueuedPrompts.firstIndex(where: { $0.id == id }) else { return }
+        let removed = serverQueuedPrompts.remove(at: index)
+        syncQueuedPrompts()
+        userSendSequence += 1
+        do {
+            try await client.steerQueuedPrompts([id], in: sessionID)
+            knownQueuedSkillNames.removeValue(forKey: id)
+            await refreshQueue()
+            scheduleOfflineReload()
+        } catch {
+            if !serverQueuedPrompts.contains(where: { $0.id == removed.id }) {
+                serverQueuedPrompts.insert(removed, at: min(index, serverQueuedPrompts.count))
+                syncQueuedPrompts()
+            }
+            presentError(error)
+            await refreshQueue()
+        }
+    }
+
+    private func scheduleQueueRefresh(after delay: Duration = .milliseconds(150)) {
+        queueRefresh.schedule(after: delay) { [weak self] in
+            await self?.refreshQueue()
+        }
+    }
+
+    private func syncQueuedPrompts() {
+        let serverIDs = Set(serverQueuedPrompts.map(\.id))
+        let merged = serverQueuedPrompts + pendingQueuedPrompts.filter { !serverIDs.contains($0.id) }
+        if queuedPrompts != merged {
+            queuedPrompts = merged
+        }
+    }
+
+    private func queuedPrompt(from item: ServerPromptItem) -> QueuedPrompt {
+        var text = item.text
+        var skillName = knownQueuedSkillNames[item.promptID]
+        if skillName == nil, text.hasPrefix("/") {
+            for skill in skills {
+                let prefix = "/\(skill.name)"
+                if text == prefix || text.hasPrefix(prefix + " ") || text.hasPrefix(prefix + "\n") {
+                    skillName = skill.name
+                    break
+                }
+            }
+        }
+        if let skillName {
+            let prefix = "/\(skillName)"
+            if text == prefix {
+                text = ""
+            } else if text.hasPrefix(prefix + " ") || text.hasPrefix(prefix + "\n") {
+                text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let names = item.attachmentNames
+        let attachmentSummary = names.isEmpty
+            ? (item.attachmentCount > 0 ? "[\(item.attachmentCount) 个附件]" : nil)
+            : names.joined(separator: "、")
+        return QueuedPrompt(
+            id: item.promptID,
+            text: text,
+            attachmentCount: item.attachmentCount,
+            skillName: skillName,
+            createdAt: item.createdAt?.date,
+            isPending: false,
+            fallbackAttachmentSummary: attachmentSummary
+        )
+    }
+
+    private func uploadAttachments(_ attachments: [Attachment]) async throws -> (images: [UploadedFile], files: [UploadedFile]) {
+        var images: [UploadedFile] = []
+        var files: [UploadedFile] = []
+        for attachment in attachments {
+            switch attachment {
+            case let .image(id, jpeg, _):
+                let file = try await client.uploadFile(
+                    jpeg, name: "image-\(id.uuidString).jpg", mediaType: "image/jpeg"
+                )
+                images.append(file)
+                for source in [AttachmentSource.file(file.id), .sessionMedia(file.id)] {
+                    attachmentCache.setObject(jpeg as NSData, forKey: source.cacheKey as NSString, cost: jpeg.count)
+                }
+            case let .file(_, name, mediaType, data):
+                files.append(try await client.uploadFile(data, name: name, mediaType: mediaType))
+            case .mention:
+                break
+            }
+        }
+        return (images, files)
+    }
+
+    private func makeOptimisticPrompt(
+        text: String,
+        attachments rawAttachments: [Attachment],
+        skill: SkillInfo?,
+        wasSteer: Bool
+    ) -> OptimisticPrompt? {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var pending = rawAttachments
+        guard !trimmed.isEmpty || !pending.isEmpty || skill != nil else { return nil }
 
         // 文件提及不上传，照网页端写进正文开头。
         let mentions = pending.compactMap { attachment -> String? in
@@ -837,61 +1231,89 @@ final class ChatModel {
             displayText = trimmed
         }
 
-        let optimistic = OptimisticPrompt(
+        return OptimisticPrompt(
             text: displayText,
             attachments: pending,
             skill: skill,
-            skillArgs: skill != nil ? trimmed : nil
+            skillArgs: skill != nil ? trimmed : nil,
+            wasSteer: wasSteer
         )
-        optimisticPrompts.append(optimistic)
-        attachments = []
-        selectedSkill = nil
-        await submit(optimistic)
     }
 
-    private func submit(_ optimistic: OptimisticPrompt) async {
-        isSending = true
+    private func ensureSession() async throws -> String {
+        if let sessionID { return sessionID }
+        if let inFlight = sessionCreationTask {
+            return try await inFlight.value.id
+        }
+        guard let workspace else {
+            throw KapError.api(code: -1, message: "先在侧栏选一个文件夹。")
+        }
+        let task = Task<SessionSummary, any Error> { @MainActor [weak self] in
+            guard let self else { throw KapError.cancelled }
+            let rawCreated = try await self.client.createSession(in: workspace, agentConfig: self.config.patch)
+            let created = rawCreated.workspaceID == nil
+                ? rawCreated.updating(workspaceID: .some(workspace.id))
+                : rawCreated
+            self.holdsLocalConfig = true
+            self.session = created
+            self.onSessionCreated(created)
+            await self.start()
+            return created
+        }
+        sessionCreationTask = task
+        defer { sessionCreationTask = nil }
+        return try await task.value.id
+    }
+
+    private func recordReceipt(for id: UUID, accepted: PromptAccepted?, revisionBeforeSubmit: Int) {
+        guard let index = optimisticPrompts.firstIndex(where: { $0.id == id }) else { return }
+        optimisticPrompts[index].promptID = accepted?.promptID
+        optimisticPrompts[index].userMessageID = accepted?.userMessageID
+        if accepted?.promptID == nil && accepted?.userMessageID == nil {
+            optimisticPrompts[index].submittedWithoutReceipt = true
+            optimisticPrompts[index].submittedAtRevision = revisionBeforeSubmit
+        }
+    }
+
+    private func submit(_ optimistic: OptimisticPrompt, mode: SubmitMode) async {
+        activeSendCount += 1
+        isSending = activeSendCount > 0
         syncDerivedState()
         defer {
-            isSending = false
+            activeSendCount = max(0, activeSendCount - 1)
+            isSending = activeSendCount > 0
             syncDerivedState()
         }
 
         do {
+            let revisionBeforeSubmit = transcriptRevision
             // 草稿：先在对应文件夹里建会话（带上 composer 里选好的配置），再发消息。
-            if session == nil {
-                guard let workspace else {
-                    throw KapError.api(code: -1, message: "先在侧栏选一个文件夹。")
+            let sessionID = try await ensureSession()
+            let uploaded = try await uploadAttachments(optimistic.attachments)
+            let images = uploaded.images
+            let files = uploaded.files
+            if mode == .steer {
+                let skillRefs = optimistic.skill.map {
+                    [PromptBody.SkillRef(name: $0.name, args: optimistic.skillArgs?.isEmpty == false ? optimistic.skillArgs : nil)]
                 }
-                let rawCreated = try await client.createSession(in: workspace, agentConfig: config.patch)
-                let created = rawCreated.workspaceID == nil
-                    ? rawCreated.updating(workspaceID: .some(workspace.id))
-                    : rawCreated
-                holdsLocalConfig = true
-                session = created
-                onSessionCreated(created)
-                await start()
-            }
-            guard let sessionID else { return }
-            var images: [UploadedFile] = []
-            var files: [UploadedFile] = []
-            for attachment in optimistic.attachments {
-                switch attachment {
-                case let .image(id, jpeg, _):
-                    let file = try await client.uploadFile(
-                        jpeg, name: "image-\(id.uuidString).jpg", mediaType: "image/jpeg"
+                let body = PromptBody.make(
+                    text: optimistic.text,
+                    images: images,
+                    files: files,
+                    config: config.patch,
+                    skills: skillRefs
+                )
+                let accepted: PromptAccepted
+                do {
+                    accepted = try await client.steerPrompt(body, to: sessionID)
+                } catch let KapError.api(code, _) where code == KapErrorCode.validationFailed && skillRefs != nil {
+                    accepted = try await client.steerPrompt(
+                        .make(text: optimistic.text, images: images, files: files, config: config.patch),
+                        to: sessionID
                     )
-                    images.append(file)
-                    for source in [AttachmentSource.file(file.id), .sessionMedia(file.id)] {
-                        attachmentCache.setObject(jpeg as NSData, forKey: source.cacheKey as NSString, cost: jpeg.count)
-                    }
-                case let .file(_, name, mediaType, data):
-                    files.append(try await client.uploadFile(data, name: name, mediaType: mediaType))
-                case .mention:
-                    break
                 }
-            }
-            if let skill = optimistic.skill {
+                recordReceipt(for: optimistic.id, accepted: accepted, revisionBeforeSubmit: revisionBeforeSubmit)
+            } else if let skill = optimistic.skill {
                 let parts: [PromptBody.Part] = images.map(PromptBody.Part.image) + files.map(PromptBody.Part.file)
                 do {
                     _ = try await client.activateSkill(
@@ -900,29 +1322,35 @@ final class ChatModel {
                         args: optimistic.skillArgs,
                         attachments: parts
                     )
+                    recordReceipt(for: optimistic.id, accepted: nil, revisionBeforeSubmit: revisionBeforeSubmit)
                 } catch KapError.http(status: 404, _) {
                     let accepted = try await client.sendPrompt(
                         .make(text: optimistic.text, images: images, files: files, config: config.patch),
                         to: sessionID
                     )
-                    if let index = optimisticPrompts.firstIndex(where: { $0.id == optimistic.id }) {
-                        optimisticPrompts[index].promptID = accepted.promptID
-                        optimisticPrompts[index].userMessageID = accepted.userMessageID
-                    }
+                    recordReceipt(for: optimistic.id, accepted: accepted, revisionBeforeSubmit: revisionBeforeSubmit)
                 }
             } else {
                 let accepted = try await client.sendPrompt(
                     .make(text: optimistic.text, images: images, files: files, config: config.patch),
                     to: sessionID
                 )
-                if let index = optimisticPrompts.firstIndex(where: { $0.id == optimistic.id }) {
-                    optimisticPrompts[index].promptID = accepted.promptID
-                    optimisticPrompts[index].userMessageID = accepted.userMessageID
+                if accepted.status == "queued" {
+                    // 极窄竞态：发起普通发送时另一端恰好启动了一轮，服务端将其入队而非立即运行，撤掉底部乐观气泡并同步队列。
+                    optimisticPrompts.removeAll { $0.id == optimistic.id }
+                    onPromptSent(sessionID, optimistic.text)
+                    holdsLocalConfig = false
+                    await refreshQueue()
+                    return
                 }
+                recordReceipt(for: optimistic.id, accepted: accepted, revisionBeforeSubmit: revisionBeforeSubmit)
             }
             onPromptSent(sessionID, optimistic.text)
             holdsLocalConfig = false
-            setAwaitingTurn(true)
+            let serverActive = agentState?.isWorking ?? transcript.isTurnActive
+            if mode != .steer || !serverActive {
+                setAwaitingTurn(true)
+            }
             // 回显可能先于 HTTP 响应到达；拿到服务端 id 后立即再核对一次。
             rebuild()
             scheduleOfflineReload()
@@ -940,10 +1368,10 @@ final class ChatModel {
     }
 
     func retry(_ prompt: OptimisticPrompt) async {
-        guard !isWorking,
+        guard !isWorking || prompt.wasSteer,
               let index = optimisticPrompts.firstIndex(where: { $0.id == prompt.id && $0.failed }) else { return }
         optimisticPrompts[index].failed = false
-        await submit(optimisticPrompts[index])
+        await submit(optimisticPrompts[index], mode: isWorking ? .steer : .normal)
     }
 
     func discard(_ prompt: OptimisticPrompt) {
@@ -958,6 +1386,7 @@ final class ChatModel {
         } catch {
             presentError(error)
         }
+        scheduleQueueRefresh()
         scheduleOfflineReload()
     }
 
@@ -1052,7 +1481,9 @@ final class ChatModel {
         case .connected:
             connectionState = .live
             legacyStatusUnavailable = false
-            await refreshInteractions()
+            async let interactionsSync: Void = refreshInteractions()
+            async let queueSync: Void = refreshQueue()
+            _ = await (interactionsSync, queueSync)
 
         case let .disconnected(reason):
             connectionState = .offline(reason)
@@ -1124,6 +1555,11 @@ final class ChatModel {
                 || event.type.contains("interaction") || event.type == "event.session.work_changed" {
                 scheduleInteractionRefresh()
             }
+            if event.type == "session" || event.type.contains("prompt") || event.type.contains("queue")
+                || event.type.contains("steer") || event.type.contains("turn")
+                || event.type == "event.session.work_changed" {
+                scheduleQueueRefresh()
+            }
         }
     }
 
@@ -1143,8 +1579,10 @@ final class ChatModel {
             emptyResetRetries = 0
             pacer.reset(clearLiveStream: true)
             transcript = TranscriptState(snapshot: snapshot, hasMoreOlder: hasMoreOlder, seq: seq)
+            transcriptRevision += 1
             rebuild()
             scheduleInteractionRefresh()
+            scheduleQueueRefresh()
             if let seq { reportTranscriptSeq(seq, immediate: true) }
 
         case let .ops(agentId, ops, seq):
@@ -1164,8 +1602,11 @@ final class ChatModel {
             var pureAnchorDelta: String? = activeAnchor != nil ? "" : nil
             var singleAppendBurst: String? = nil
 
+            var shouldRefreshQueue = false
             for op in ops {
                 if case .interactionUpsert = op { scheduleInteractionRefresh() }
+                if case .promptUpsert = op { shouldRefreshQueue = true }
+                if case .turnUpsert = op { shouldRefreshQueue = true }
                 if let activeAnchor, pureAnchorDelta != nil,
                    case let .append(.frame(turnId, stepId, frameId), _, _) = op,
                    activeAnchor.matches(turnID: turnId, stepID: stepId, frameID: frameId),
@@ -1194,6 +1635,9 @@ final class ChatModel {
                 transcript.seq = seq
                 reportTranscriptSeq(seq, immediate: pureAnchorDelta == nil)
             }
+            if !ops.isEmpty {
+                transcriptRevision += 1
+            }
             if let activeAnchor, let delta = pureAnchorDelta {
                 // 整批 ops 都只追加到当前已绑定的活跃流式块：直接喂给节拍器，跳过整页重建。
                 _ = pacer.acceptDelta(
@@ -1206,6 +1650,9 @@ final class ChatModel {
             }
             pacer.reset(clearLiveStream: true)
             rebuild(initialBurst: singleAppendBurst)
+            if shouldRefreshQueue || wasActive != transcript.isTurnActive {
+                scheduleQueueRefresh()
+            }
             if wasActive, !transcript.isTurnActive, let sessionID {
                 // 一轮结束：刷新 composer 状态（上下文圈）和确认列表。
                 Task { [weak self] in
@@ -1229,6 +1676,10 @@ final class ChatModel {
             errorMessage = "对话加载失败（\(code)）：\(message)"
         case let .notice(level, title, detail) where level == "error":
             errorMessage = detail.map { "\(title)：\($0)" } ?? title
+        case .turns, .turnStarted, .turnEnded, .turnsRemoved:
+            scheduleQueueRefresh()
+        case let .itemStarted(_, item) where item.type == "user_message":
+            scheduleQueueRefresh()
         default:
             break
         }
@@ -1240,6 +1691,7 @@ final class ChatModel {
             return
 
         case let .textDelta(turnID, stepID, frameID, _, delta):
+            transcriptRevision += 1
             // 99% 的流式 token 命中这里：不触发任何投影、不重建 entries、直接交给节拍器平滑推进。
             if pacer.acceptDelta(turnID: turnID, stepID: stepID, frameID: frameID, delta: delta) {
                 return
@@ -1249,6 +1701,7 @@ final class ChatModel {
             rebuild(initialBurst: delta)
 
         case .structural:
+            transcriptRevision += 1
             if case .itemDelta = change {
                 // 工具入参 / 输出的流式增量：合并到 ~30Hz 节拍刷新，避免高频工具日志拖垮主线程。
                 if pacer.currentAnchor != nil {

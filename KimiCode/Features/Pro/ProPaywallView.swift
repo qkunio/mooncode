@@ -14,12 +14,53 @@ struct ProPaywallView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private enum RevealPhase {
+        case idle
+        case blankCenter
+        case coalescing
+        case celebrating
+        case lifting
+        case revealed
+    }
+
+    @AppStorage("kimi.pro.hasPlayedProReveal") private var hasPlayedProReveal = false
     @State private var selectedPlan: ProPlan = .yearly
     @State private var currentFeature: ProFeature?
     @State private var isUserScrolling = false
     @State private var showsTerms = false
     @State private var showsManageSubscriptions = false
     @State private var purchaseSuccessCount = 0
+    @State private var revealPhase: RevealPhase = .idle
+    @State private var coalesceTrigger = 0
+    @State private var confettiBursts = 0
+    @State private var showsConfetti = false
+    @State private var revealTask: Task<Void, Never>?
+    @State private var confettiCleanupTask: Task<Void, Never>?
+
+    private var pendingInitialReveal: Bool {
+        pro.isPro && !hasPlayedProReveal && revealPhase == .idle
+    }
+
+    private var isHeroCentered: Bool {
+        pendingInitialReveal || revealPhase == .blankCenter || revealPhase == .coalescing || revealPhase == .celebrating
+    }
+
+    private var showsProSlot: Bool {
+        !(pendingInitialReveal || revealPhase == .blankCenter)
+    }
+
+    private var isCapsuleRevealed: Bool {
+        !(pendingInitialReveal || revealPhase == .blankCenter || revealPhase == .coalescing)
+    }
+
+    private var showsProDetails: Bool {
+        guard pro.isPro else { return true }
+        if pendingInitialReveal { return false }
+        switch revealPhase {
+        case .idle, .revealed: return true
+        case .blankCenter, .coalescing, .celebrating, .lifting: return false
+        }
+    }
 
     private var pro: ProStore { app.pro }
 
@@ -35,36 +76,96 @@ struct ProPaywallView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 0) {
-                    hero
-                    featureShowcase
-                        .padding(.top, 22)
-                    if pro.isPro {
-                        activeSubscriptionCard
-                            .padding(.horizontal, 20)
-                            .padding(.top, 26)
-                    } else {
-                        planPicker
-                            .padding(.top, 26)
+            GeometryReader { geo in
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            Color.clear
+                                .frame(height: 0)
+                                .id("proTopAnchor")
+
+                            if pro.isPro {
+                                ProBrandHero(
+                                    showsProSlot: showsProSlot,
+                                    isCapsuleRevealed: isCapsuleRevealed,
+                                    coalesceTrigger: coalesceTrigger,
+                                    onCoalesced: handleCapsuleCoalesced
+                                )
+                                .offset(y: isHeroCentered ? centerOffset(in: geo.size) : 0)
+                                .zIndex(2)
+
+                                Text("全部增强能力已解锁")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, 5)
+                                    .opacity(showsProDetails ? 1 : 0)
+
+                                featureShowcase
+                                    .padding(.top, 22)
+                                    .opacity(showsProDetails ? 1 : 0)
+
+                                activeSubscriptionCard
+                                    .padding(.horizontal, 20)
+                                    .padding(.top, 22)
+                                    .opacity(showsProDetails ? 1 : 0)
+
+                                termsDisclosure
+                                    .opacity(showsProDetails ? 1 : 0)
+                            } else {
+                                hero
+                                featureShowcase
+                                    .padding(.top, 22)
+                                planPicker
+                                    .padding(.top, 26)
+                                termsDisclosure
+                            }
+                        }
+                        .padding(.bottom, 20)
                     }
-                    termsDisclosure
+                    .scrollDisabled(pro.isPro && !showsProDetails)
+                    .onChange(of: revealPhase) { _, phase in
+                        if phase == .blankCenter {
+                            scrollProxy.scrollTo("proTopAnchor", anchor: .top)
+                        }
+                    }
                 }
-                .padding(.bottom, 20)
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarVisibility(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    SheetCloseButton()
+                if showsProDetails {
+                    ToolbarItem(placement: .cancellationAction) {
+                        SheetCloseButton()
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 bottomBar
+                    .opacity(showsProDetails ? 1 : 0)
+                    .allowsHitTesting(showsProDetails)
+            }
+            .overlay {
+                if showsConfetti {
+                    ConfettiBurst()
+                        .id(confettiBursts)
+                }
+            }
+            .onAppear {
+                startRevealIfNeeded()
+            }
+            .onDisappear {
+                revealTask?.cancel()
+                confettiCleanupTask?.cancel()
             }
             .task {
                 await pro.loadProducts()
                 await pro.refreshEntitlements()
+            }
+            .onChange(of: pro.isPro) { oldValue, newValue in
+                if !oldValue && newValue {
+                    startRevealIfNeeded()
+                }
             }
             .onChange(of: pro.hasStoreKitEntitlement) { oldValue, newValue in
                 if !oldValue && newValue {
@@ -72,6 +173,7 @@ struct ProPaywallView: View {
                 }
             }
             .sensoryFeedback(.success, trigger: purchaseSuccessCount)
+            .sensoryFeedback(.success, trigger: confettiBursts)
             .manageSubscriptionsSheet(isPresented: $showsManageSubscriptions, subscriptionGroupID: ProStore.subscriptionGroupID)
             .alert(
                 "订阅提示",
@@ -87,6 +189,58 @@ struct ProPaywallView: View {
         }
     }
 
+    private func centerOffset(in viewport: CGSize) -> CGFloat {
+        max(120, viewport.height * 0.46)
+    }
+
+    private func startRevealIfNeeded() {
+        guard pro.isPro, !hasPlayedProReveal else { return }
+        hasPlayedProReveal = true
+        revealPhase = .blankCenter
+
+        revealTask?.cancel()
+        revealTask = Task {
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled else { return }
+            withAnimation(.smooth(duration: 0.45)) {
+                revealPhase = .coalescing
+            }
+            coalesceTrigger += 1
+        }
+    }
+
+    private func handleCapsuleCoalesced() {
+        guard revealPhase == .coalescing else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            revealPhase = .celebrating
+        }
+
+        if !reduceMotion {
+            confettiBursts += 1
+            showsConfetti = true
+            confettiCleanupTask?.cancel()
+            confettiCleanupTask = Task {
+                try? await Task.sleep(for: .seconds(ConfettiBurst.duration))
+                guard !Task.isCancelled else { return }
+                showsConfetti = false
+            }
+        }
+
+        revealTask?.cancel()
+        revealTask = Task {
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 320 : 620))
+            guard !Task.isCancelled else { return }
+            withAnimation(.smooth(duration: 0.62)) {
+                revealPhase = .lifting
+            }
+            try? await Task.sleep(for: .milliseconds(340))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.45)) {
+                revealPhase = .revealed
+            }
+        }
+    }
+
     // MARK: 头部
 
     private var hero: some View {
@@ -95,25 +249,13 @@ struct ProPaywallView: View {
                 KimiFace(animating: true)
                     .scaleEffect(1.5)
                     .frame(width: 36, height: 24)
-                    .background {
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [Palette.kimi.opacity(0.24), Palette.kimi.opacity(0)],
-                                    center: .center,
-                                    startRadius: 2,
-                                    endRadius: 34
-                                )
-                            )
-                            .frame(width: 68, height: 68)
-                    }
 
                 Text("MoonCode \(Text("Pro").foregroundStyle(Palette.kimi))")
                     .font(.system(size: 27, weight: .bold))
                     .tracking(-0.4)
             }
 
-            Text(pro.isPro ? "全部权益已解锁" : "四项增强能力，一次订阅全部解锁")
+            Text(pro.isPro ? "全部增强能力已解锁" : "全部增强能力，一次订阅即可解锁")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -127,25 +269,24 @@ struct ProPaywallView: View {
         VStack(spacing: 14) {
             ScrollView(.horizontal) {
                 HStack(spacing: 12) {
-                    ForEach(orderedFeatures) { feature in
+                    ForEach(orderedFeatures, id: \.self) { feature in
                         ProFeatureVignette(
                             feature: feature,
                             isHighlighted: feature == highlightedFeature && !pro.isPro
                         )
-                        .containerRelativeFrame(.horizontal) { length, _ in length - 52 }
+                        .containerRelativeFrame(.horizontal)
                     }
                 }
                 .scrollTargetLayout()
             }
             .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $currentFeature)
+            .scrollPosition(id: $currentFeature, anchor: .center)
             .scrollIndicators(.hidden)
-            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .contentMargins(.horizontal, 28, for: .scrollContent)
             .onScrollPhaseChange { _, phase in
                 isUserScrolling = phase == .interacting || phase == .decelerating
             }
-            .task {
-                currentFeature = orderedFeatures.first
+            .task(id: activeFeature) {
                 guard !reduceMotion else { return }
                 while !Task.isCancelled {
                     do {
@@ -153,16 +294,17 @@ struct ProPaywallView: View {
                     } catch {
                         return
                     }
-                    guard !isUserScrolling, let current = currentFeature else { continue }
-                    let index = orderedFeatures.firstIndex(of: current) ?? 0
+                    guard !isUserScrolling else { continue }
+                    let index = orderedFeatures.firstIndex(of: activeFeature) ?? 0
                     withAnimation(.snappy) {
                         currentFeature = orderedFeatures[(index + 1) % orderedFeatures.count]
                     }
+                    return
                 }
             }
 
             HStack(spacing: 6) {
-                ForEach(orderedFeatures) { feature in
+                ForEach(orderedFeatures, id: \.self) { feature in
                     Capsule()
                         .fill(feature == activeFeature ? Palette.kimi : Color.primary.opacity(0.16))
                         .frame(width: feature == activeFeature ? 18 : 6, height: 6)
@@ -211,14 +353,16 @@ struct ProPaywallView: View {
                     .foregroundStyle(.primary)
 
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text(info.perMonth)
+                    Text(info.price)
                         .font(.system(size: 27, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(.primary)
-                    Text("/月")
+                    Text(info.unit)
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
 
                 Text(info.caption)
                     .font(.caption)
@@ -245,30 +389,42 @@ struct ProPaywallView: View {
             .contentShape(.rect(cornerRadius: 22, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(plan.title)，每月 \(info.perMonth)，\(info.caption)")
+        .accessibilityLabel("\(plan.title)，\(info.price)\(info.unit)，\(info.caption)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private struct PlanDisplay {
         let badge: String?
-        let perMonth: String
+        let price: String
+        let unit: String
         let caption: String
     }
 
-    /// 两张卡都折算成「每月多少钱」做主数字，横向一比就知道该选哪个。
+    /// 年付突出折算月价，月付有首月特惠时突出首月价并将次月正价放在副说明里。
     private func planDisplay(_ plan: ProPlan) -> PlanDisplay {
         switch plan {
         case .yearly:
             return PlanDisplay(
                 badge: yearlySavingsText,
-                perMonth: yearlyPerMonthText,
+                price: yearlyPerMonthText,
+                unit: "/月",
                 caption: "按年支付 \(pro.yearlyProduct?.displayPrice ?? "¥68")"
             )
         case .monthly:
+            let regularPrice = pro.monthlyProduct?.displayPrice ?? "¥18"
+            if pro.isEligibleForIntroOffer {
+                return PlanDisplay(
+                    badge: "首月特惠",
+                    price: monthlyIntroPriceText,
+                    unit: "/首月",
+                    caption: "次月起 \(regularPrice)/月"
+                )
+            }
             return PlanDisplay(
-                badge: pro.isEligibleForIntroOffer ? "首月 \(monthlyIntroPriceText)" : nil,
-                perMonth: pro.monthlyProduct?.displayPrice ?? "¥18",
-                caption: pro.isEligibleForIntroOffer ? "首月特惠，次月起按月续费" : "按月自动续费"
+                badge: nil,
+                price: regularPrice,
+                unit: "/月",
+                caption: "按月自动续费"
             )
         }
     }
@@ -293,39 +449,48 @@ struct ProPaywallView: View {
         pro.monthlyProduct?.subscription?.introductoryOffer?.displayPrice ?? "¥6"
     }
 
-    // MARK: 已订阅卡片
+    // MARK: 管理订阅卡片
 
     private var activeSubscriptionCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                MoonIcon("mc-check-circle", size: 22)
-                    .foregroundStyle(.green)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("MoonCode Pro 已生效")
-                        .font(.headline)
-                    Text(pro.activePlanTitle)
-                        .font(.subheadline)
+        let activeHeadline = pro.activePlanTitle.hasSuffix("）")
+            ? "\(pro.activePlanTitle)已生效"
+            : "\(pro.activePlanTitle) 已生效"
+
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(activeHeadline)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+
+                if let expiration = pro.expirationDate {
+                    Text("有效期至 \(expiration.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("全部 Pro 权益当前可用")
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 0)
             }
 
-            if let expiration = pro.expirationDate {
-                Text("当前周期有效期至 \(expiration.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            if pro.hasStoreKitEntitlement {
-                Button {
+            Button {
+                if pro.hasStoreKitEntitlement {
                     showsManageSubscriptions = true
-                } label: {
-                    Text("管理订阅")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 46)
+                } else {
+                    #if DEBUG
+                    pro.statusMessage = "当前为本地调试预览，无真实 App Store 订阅可管理"
+                    #else
+                    pro.statusMessage = "当前未检测到可管理的 App Store 订阅，请稍后重试。"
+                    #endif
                 }
-                .buttonStyle(.glass)
+            } label: {
+                Text("管理订阅")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Color.primary.opacity(0.06), in: .capsule)
             }
+            .buttonStyle(.plain)
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -374,7 +539,7 @@ struct ProPaywallView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 10) {
-            if let statusMessage = pro.statusMessage {
+            if let statusMessage = pro.statusMessage, !(pro.isPro && revealPhase != .idle) {
                 Text(statusMessage)
                     .font(.footnote)
                     .foregroundStyle(Palette.kimi)

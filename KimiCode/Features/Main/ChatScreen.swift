@@ -19,11 +19,39 @@ struct ChatScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
     @Environment(\.hasDuoVerticalBar) private var hasDuoVerticalBar
+    @AppStorage(ProStore.dismissedRunningSendUpsellKey) private var dismissedRunningSendUpsell = false
     @State private var isAddingWorkspace = false
+    @State private var isShowingQueueSheet = false
+    @State private var isShowingRunningSendUpsell = false
+    @State private var pendingPaywallFromUpsell = false
+    @State private var lastUpsellRun: UpsellRunID?
     @State private var confirmedEmptyDeviceID: String?
     /// 加载中的小脸与对话页欢迎语里的小脸是同一个：数据到了就从这里滑到对话页的位置。
     @Namespace private var face
     @State private var isBootFaceShown = false
+
+    private struct UpsellRunID: Equatable {
+        let chatID: ObjectIdentifier
+        let sendSequence: Int
+    }
+
+    private struct RunningUpsellTaskKey: Equatable {
+        let chatID: ObjectIdentifier?
+        let sendSequence: Int
+        let isWorking: Bool
+        let isPro: Bool
+        let dismissed: Bool
+    }
+
+    private var runningUpsellTaskKey: RunningUpsellTaskKey {
+        RunningUpsellTaskKey(
+            chatID: app.chat.map(ObjectIdentifier.init),
+            sendSequence: app.chat?.userSendSequence ?? 0,
+            isWorking: app.chat?.isWorking ?? false,
+            isPro: app.pro.isPro,
+            dismissed: dismissedRunningSendUpsell
+        )
+    }
 
     /// 还在拉设备 / 设备数据：中间只放 Kimi 小脸，其他界面等数据到了再出来。
     private var isBooting: Bool {
@@ -59,12 +87,58 @@ struct ChatScreen: View {
             guard !Task.isCancelled, emptyWorkspaceDeviceID == deviceID else { return }
             confirmedEmptyDeviceID = deviceID
         }
+        // 非 Pro 用户发出消息后若持续运行满 3 秒，引导了解 Pro「消息排队与插话」能力。
+        .task(id: runningUpsellTaskKey) {
+            let key = runningUpsellTaskKey
+            guard let chatID = key.chatID,
+                  key.sendSequence > 0,
+                  key.isWorking,
+                  !key.isPro,
+                  !key.dismissed else { return }
+            let runID = UpsellRunID(chatID: chatID, sendSequence: key.sendSequence)
+            guard lastUpsellRun != runID else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard !Task.isCancelled, !app.pro.isPro, !dismissedRunningSendUpsell else { return }
+            guard let currentChat = app.chat,
+                  ObjectIdentifier(currentChat) == chatID,
+                  currentChat.userSendSequence == key.sendSequence,
+                  currentChat.isWorking else { return }
+            guard app.errorMessage == nil,
+                  currentChat.errorMessage == nil,
+                  app.pro.paywallPresentation == nil,
+                  !app.isAccountSheetPresented,
+                  !isAccessibilityHidden,
+                  currentChat.pendingApprovals.isEmpty,
+                  currentChat.pendingQuestions.isEmpty,
+                  !isShowingRunningSendUpsell else { return }
+            lastUpsellRun = runID
+            isShowingRunningSendUpsell = true
+        }
+        // 等待提醒弹窗收起动画完成后再弹付费墙，避免 UIAlertController 退场与 sheet 展示竞争导致漏弹。
+        .task(id: pendingPaywallFromUpsell && !isShowingRunningSendUpsell) {
+            guard pendingPaywallFromUpsell, !isShowingRunningSendUpsell else { return }
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard !Task.isCancelled, pendingPaywallFromUpsell else { return }
+            pendingPaywallFromUpsell = false
+            app.pro.presentPaywall(for: .steerAndQueue)
+        }
+        .onChange(of: app.chat.map(ObjectIdentifier.init)) { _, _ in
+            isShowingQueueSheet = false
+        }
         .sheet(isPresented: $isAddingWorkspace) {
             if let client = app.client {
                 AddWorkspaceSheet(client: client) { root in
                     try await app.addWorkspace(root: root)
                 }
                 .presentationDetents([.large])
+            }
+        }
+        .sheet(isPresented: $isShowingQueueSheet) {
+            if let chat = app.chat {
+                MessageQueueSheet(chat: chat)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationBackground(Color(.systemGroupedBackground))
             }
         }
         .alert(
@@ -86,6 +160,20 @@ struct ChatScreen: View {
         } message: {
             Text(app.errorMessage ?? "")
         }
+        .alert("想在 Agent 运行中发送消息吗？", isPresented: $isShowingRunningSendUpsell) {
+            Button("不再展示", role: .cancel) {
+                dismissedRunningSendUpsell = true
+            }
+            Button("去开通") {
+                UIApplication.shared.sendAction(
+                    #selector(UIResponder.resignFirstResponder),
+                    to: nil, from: nil, for: nil
+                )
+                pendingPaywallFromUpsell = true
+            }
+        } message: {
+            Text("开通 MoonCode Pro 后，可在 Agent 运行时将消息加入排队或直接插话。")
+        }
         .toolbar {
             if showsSidebarToggle {
                 ToolbarItem(placement: .topBarLeading) {
@@ -97,6 +185,18 @@ struct ChatScreen: View {
                 .duoHorizontalToolbarOnly(hasDuoVerticalBar)
             }
             if let chat = app.chat {
+                if !chat.queuedPrompts.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        QueueToolbarButton(count: chat.queuedPrompts.count) {
+                            isShowingQueueSheet = true
+                        }
+                        .accessibilityHidden(isAccessibilityHidden)
+                    }
+                    .duoHorizontalToolbarOnly(hasDuoVerticalBar)
+
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                        .duoHorizontalToolbarOnly(hasDuoVerticalBar)
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     SessionInfoButton(chat: chat)
                         .accessibilityHidden(isAccessibilityHidden)
@@ -258,6 +358,13 @@ private struct ChatContent: View {
         !chat.isDraft && chat.entries.isEmpty && chat.optimisticPrompts.isEmpty
     }
 
+    /// 输入框以 `/` 开头且为单行无空格时，在输入框上方浮层展示斜杠技能候选项。
+    private var slashSkillQuery: String? {
+        guard !isAwaitingInteraction, !chat.isBusy || app.pro.isPro, chat.selectedSkill == nil, !app.voice.isCapturing else { return nil }
+        guard draft.hasPrefix("/"), !draft.contains("\n"), !draft.contains(" ") else { return nil }
+        return String(draft.dropFirst())
+    }
+
     var body: some View {
         Group {
             ScrollView {
@@ -370,6 +477,39 @@ private struct ChatContent: View {
                 pendingScrollTask = nil
             }
             .scrollDisabled(app.voice.isCapturing)
+        }
+        // 浮在聊天内容层上方、紧贴底部输入框之上：不撑大 safeAreaBar，因此绝不会顶偏欢迎语或对话流，同时支持内部滚动。
+        .overlay(alignment: .bottom) {
+            if let query = slashSkillQuery {
+                SlashSkillSuggestionsBar(
+                    query: query,
+                    skills: chat.skills,
+                    isLoading: chat.isLoadingSkills,
+                    isPro: app.pro.isPro,
+                    onUnlockPro: {
+                        UIApplication.shared.sendAction(
+                            #selector(UIResponder.resignFirstResponder),
+                            to: nil, from: nil, for: nil
+                        )
+                        app.pro.presentPaywall(for: .skills)
+                    },
+                    onSelect: { skill in
+                        chat.selectedSkill = skill
+                        draft = ""
+                    }
+                )
+                .padding(.horizontal, 12)
+                .frame(maxWidth: ChatScreen.readingColumnMaxWidth)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.22), value: slashSkillQuery != nil)
+        .task(id: slashSkillQuery != nil) {
+            if slashSkillQuery != nil && app.pro.isPro {
+                await chat.loadSkills()
+            }
         }
         // 用 safeAreaBar 而不是 safeAreaInset：只有前者参与 iOS 26 的滚动边缘效果，
         // 正文滚到 composer 后面时会像导航栏那样渐隐模糊。

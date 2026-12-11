@@ -2,21 +2,15 @@ import SwiftUI
 
 /// 全屏个人设置入口（参考精简卡片分层结构，所有细节配置全部收纳到二级页面）：
 /// - 顶部主卡：个人账户 / 订阅管理 / 用量与限额
-/// - 偏好设置：模型与 Agent / 外观与个性化 / 会话与设备
-/// - 其他：网页端 / 开发者选项（仅 DEBUG）
+/// - 偏好设置：消息排队与插话 / 默认模型配置 / 外观与个性化 / 多设备管理
+/// - 其它：网页端 / 向作者反馈问题 / 开发者选项（仅 DEBUG）
 struct AccountSheet: View {
+    private static let feedbackURL = URL(string: "https://xhslink.com/o/Av2Hb7oFghu")!
+
     @Binding var showsDevicesInSidebar: Bool
 
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
-
-    private var showsOtherSection: Bool {
-        #if DEBUG
-        return true
-        #else
-        return !app.isDemoMode
-        #endif
-    }
 
     var body: some View {
         NavigationStack {
@@ -24,9 +18,7 @@ struct AccountSheet: View {
                 VStack(alignment: .leading, spacing: 22) {
                     accountOverviewCard
                     preferencesSection
-                    if showsOtherSection {
-                        otherSection
-                    }
+                    otherSection
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
@@ -78,12 +70,8 @@ struct AccountSheet: View {
                                     .lineLimit(1)
 
                                 if app.pro.isPro {
-                                    Text("PRO")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(Palette.kimi)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Palette.kimi.opacity(0.12), in: .capsule)
+                                    ProBadge()
+                                        .fixedSize()
                                 }
                             }
                             Text(app.isDemoMode ? "体验账户" : "个人账户")
@@ -93,8 +81,7 @@ struct AccountSheet: View {
 
                         Spacer(minLength: 8)
 
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
+                        MoonIcon("mc-chevron-right", size: 13)
                             .foregroundStyle(.tertiary)
                     }
                     .padding(.vertical, 6)
@@ -108,7 +95,7 @@ struct AccountSheet: View {
                     app.pro.presentPaywall()
                 } label: {
                     SettingsNavRowLabel(
-                        systemImage: "creditcard",
+                        icon: "mc-credit-card",
                         title: "MoonCode 订阅管理",
                         trailing: app.pro.isPro ? "MoonCode Pro" : (app.pro.isEligibleForIntroOffer ? "首月 ¥6" : "升级 Pro")
                     )
@@ -121,7 +108,7 @@ struct AccountSheet: View {
                     PlanUsageView()
                 } label: {
                     SettingsNavRowLabel(
-                        systemImage: "chart.line.uptrend.xyaxis",
+                        icon: "mc-chart-line",
                         title: "用量与限额"
                     )
                 }
@@ -139,11 +126,25 @@ struct AccountSheet: View {
             SettingsCard {
                 VStack(spacing: 0) {
                     NavigationLink {
+                        RunningSendSettingsView()
+                    } label: {
+                        SettingsNavRowLabel(
+                            icon: "mc-message-queue",
+                            title: "消息排队与插话",
+                            showsProBadge: true,
+                            trailing: app.pro.runningSendBehavior.title
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    rowDivider
+
+                    NavigationLink {
                         ModelAgentSettingsView()
                     } label: {
                         SettingsNavRowLabel(
-                            systemImage: "cpu",
-                            title: "模型与 Agent"
+                            icon: "mc-model",
+                            title: "默认模型配置"
                         )
                     }
                     .buttonStyle(.plain)
@@ -154,7 +155,7 @@ struct AccountSheet: View {
                         AppearanceSettingsView()
                     } label: {
                         SettingsNavRowLabel(
-                            systemImage: "paintpalette",
+                            icon: "mc-palette",
                             title: "外观与个性化"
                         )
                     }
@@ -166,8 +167,8 @@ struct AccountSheet: View {
                         DevicesSettingsView(showsDevicesInSidebar: $showsDevicesInSidebar)
                     } label: {
                         SettingsNavRowLabel(
-                            systemImage: "laptopcomputer.and.iphone",
-                            title: "会话与设备"
+                            icon: "mc-devices",
+                            title: "多设备管理"
                         )
                     }
                     .buttonStyle(.plain)
@@ -176,11 +177,11 @@ struct AccountSheet: View {
         }
     }
 
-    // MARK: 其他
+    // MARK: 其它
 
     private var otherSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("其他")
+            sectionTitle("其它")
 
             SettingsCard {
                 VStack(spacing: 0) {
@@ -191,7 +192,7 @@ struct AccountSheet: View {
                             }
                         } label: {
                             SettingsNavRowLabel(
-                                systemImage: "globe",
+                                icon: "mc-globe",
                                 title: "网页端"
                             )
                             .opacity(app.webFallbackURL == nil ? 0.45 : 1)
@@ -199,17 +200,27 @@ struct AccountSheet: View {
                         .buttonStyle(.plain)
                         .disabled(app.webFallbackURL == nil)
 
-                        #if DEBUG
                         rowDivider
-                        #endif
                     }
 
+                    Button {
+                        openURL(Self.feedbackURL)
+                    } label: {
+                        SettingsNavRowLabel(
+                            icon: "mc-session",
+                            title: "向作者反馈问题"
+                        )
+                    }
+                    .buttonStyle(.plain)
+
                     #if DEBUG
+                    rowDivider
+
                     NavigationLink {
                         DeveloperOptionsView()
                     } label: {
                         SettingsNavRowLabel(
-                            systemImage: "apple.terminal",
+                            icon: "mc-terminal",
                             title: "开发者选项"
                         )
                     }
@@ -252,34 +263,43 @@ private struct SettingsCard<Content: View>: View {
 }
 
 private struct SettingsNavRowLabel: View {
-    let systemImage: String
+    let icon: String
     let title: String
+    var showsProBadge = false
     var trailing: String? = nil
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 17, weight: .regular))
+            MoonIcon(icon, size: 18)
                 .foregroundStyle(.primary)
                 .frame(width: 24, alignment: .center)
 
-            Text(title)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            Spacer(minLength: 8)
-
-            if let trailing {
-                Text(trailing)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-            }
 
-            Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                if showsProBadge {
+                    ProBadge()
+                        .fixedSize()
+                }
+            }
+            .layoutPriority(1)
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 6) {
+                if let trailing {
+                    Text(trailing)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                MoonIcon("mc-chevron-right", size: 13)
+                    .foregroundStyle(.tertiary)
+            }
         }
         .frame(minHeight: 40)
         .contentShape(.rect)
@@ -302,12 +322,8 @@ private struct AccountProfileDetailView: View {
                             Text(app.user?.displayName ?? "Kimi 用户")
                                 .font(.title3.weight(.bold))
                             if app.pro.isPro {
-                                Text("PRO")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(Palette.kimi)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Palette.kimi.opacity(0.12), in: .capsule)
+                                ProBadge()
+                                    .fixedSize()
                             }
                         }
                         Spacer(minLength: 0)
@@ -371,7 +387,85 @@ private struct PlanUsageView: View {
     }
 }
 
-// MARK: - 二级页 3：模型与 Agent（默认模型 / 默认强度 / 默认权限）
+// MARK: - 二级页 3：消息排队与插话
+
+private struct RunningSendSettingsView: View {
+    @Environment(AppModel.self) private var app
+    @State private var selectionCount = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Agent 运行中发送消息行为")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+
+                SettingsCard {
+                    VStack(spacing: 0) {
+                        ForEach(Array(RunningSendBehavior.allCases.enumerated()), id: \.element.id) { index, behavior in
+                            behaviorRow(behavior)
+                            if index + 1 < RunningSendBehavior.allCases.count {
+                                Divider()
+                                    .padding(.leading, 36)
+                                    .padding(.vertical, 6)
+                            }
+                        }
+                    }
+                }
+
+                Text("由于 Kimi Code 服务端暂未开放相关接口，已发送的队列消息不支持调整顺序、删除与编辑，仅支持立即发送。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 4)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 28)
+        }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .navigationTitle("消息排队与插话")
+        .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(.selection, trigger: selectionCount)
+    }
+
+    private func behaviorRow(_ behavior: RunningSendBehavior) -> some View {
+        let isSelected = app.pro.runningSendBehavior == behavior
+        return Button {
+            guard app.pro.requirePro(for: .steerAndQueue) else { return }
+            guard app.pro.runningSendBehavior != behavior else { return }
+            withAnimation(.snappy(duration: 0.2)) {
+                app.pro.runningSendBehavior = behavior
+            }
+            selectionCount += 1
+        } label: {
+            HStack(spacing: 12) {
+                MoonIcon(behavior.symbolName, size: 18)
+                    .foregroundStyle(.primary)
+                    .frame(width: 24, alignment: .center)
+
+                Text(behavior.title)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+
+                Spacer(minLength: 8)
+
+                if isSelected {
+                    MoonIcon("mc-check", size: 16)
+                        .foregroundStyle(app.pro.isPro ? Color.primary : Color(.tertiaryLabel))
+                }
+            }
+            .frame(minHeight: 36)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(behavior.title)\(isSelected ? "，当前选择" : "")\(app.pro.isPro ? "" : "，需要 Pro")")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// MARK: - 二级页 4：默认模型配置（默认模型 / 默认强度 / 默认权限）
 
 private struct ModelAgentSettingsView: View {
     @Environment(AppModel.self) private var app
@@ -438,28 +532,14 @@ private struct ModelAgentSettingsView: View {
                                 select: saveDefaultPermission
                             )
                         } label: {
-                            HStack(spacing: 12) {
-                                Text("默认权限")
-                                    .font(.body)
-                                    .foregroundStyle(.primary)
-                                    .fixedSize()
-                                Spacer(minLength: 8)
-                                HStack(spacing: 6) {
-                                    let mode = app.defaultPermissionMode ?? .manual
-                                    MoonIcon(mode.symbolName, size: 17)
-                                    Text(mode.title)
-                                    if isSavingDefault {
-                                        ProgressView().controlSize(.small)
-                                    } else {
-                                        MoonIcon("mc-chevron-up-down", size: 13)
-                                    }
-                                }
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                            }
-                            .frame(minHeight: 36)
-                            .contentShape(.rect)
+                            settingRow(
+                                title: "默认权限",
+                                value: (app.defaultPermissionMode ?? .manual).title,
+                                accessory: "mc-chevron-up-down"
+                            )
                         }
+                        .buttonStyle(.plain)
+                        .tint(.primary)
                         .disabled(app.client == nil || isSavingDefault)
                     }
                 }
@@ -477,7 +557,7 @@ private struct ModelAgentSettingsView: View {
             await app.reloadModels()
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("模型与 Agent")
+        .navigationTitle("默认模型配置")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: app.endpoint?.deviceID) {
             await app.reloadModels()
@@ -492,24 +572,23 @@ private struct ModelAgentSettingsView: View {
         }
     }
 
-    private func settingRow(title: String, value: String) -> some View {
+    private func settingRow(title: String, value: String, accessory: String = "mc-chevron-right") -> some View {
         HStack(spacing: 12) {
             Text(title)
                 .font(.body)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color(.label))
                 .fixedSize()
             Spacer(minLength: 8)
             HStack(spacing: 6) {
                 Text(value)
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(.secondaryLabel))
                     .lineLimit(1)
                 if isSavingDefault {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                    MoonIcon(accessory, size: 13)
+                        .foregroundStyle(Color(.tertiaryLabel))
                 }
             }
         }
@@ -556,7 +635,7 @@ private struct ModelAgentSettingsView: View {
     }
 }
 
-// MARK: - 二级页 4：外观与个性化（App 图标 / 桌面用量小组件）
+// MARK: - 二级页 5：外观与个性化（App 图标 / 桌面用量小组件）
 
 private struct AppearanceSettingsView: View {
     @Environment(AppModel.self) private var app
@@ -569,27 +648,12 @@ private struct AppearanceSettingsView: View {
                         NavigationLink {
                             AppIconPickerView()
                         } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "app.badge")
-                                    .font(.system(size: 17))
-                                    .foregroundStyle(.primary)
-                                    .frame(width: 24)
-                                Text("App 图标")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                if !app.pro.isPro {
-                                    ProBadge()
-                                }
-                                Spacer(minLength: 8)
-                                Text(MoonAppIcon.current.title)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .frame(minHeight: 40)
-                            .contentShape(.rect)
+                            SettingsNavRowLabel(
+                                icon: "mc-app-icon",
+                                title: "App 图标",
+                                showsProBadge: !app.pro.isPro,
+                                trailing: MoonAppIcon.current.title
+                            )
                         }
                         .buttonStyle(.plain)
 
@@ -598,24 +662,11 @@ private struct AppearanceSettingsView: View {
                         NavigationLink {
                             UsageWidgetGuideView()
                         } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "rectangle.3.group")
-                                    .font(.system(size: 17))
-                                    .foregroundStyle(.primary)
-                                    .frame(width: 24)
-                                Text("桌面用量小组件")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                if !app.pro.isPro {
-                                    ProBadge()
-                                }
-                                Spacer(minLength: 8)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .frame(minHeight: 40)
-                            .contentShape(.rect)
+                            SettingsNavRowLabel(
+                                icon: "mc-widget-grid",
+                                title: "桌面用量小组件",
+                                showsProBadge: !app.pro.isPro
+                            )
                         }
                         .buttonStyle(.plain)
                     }
@@ -631,7 +682,7 @@ private struct AppearanceSettingsView: View {
     }
 }
 
-// MARK: - 二级页 5：会话与设备
+// MARK: - 二级页 6：多设备管理
 
 private struct DevicesSettingsView: View {
     @Binding var showsDevicesInSidebar: Bool
@@ -689,7 +740,7 @@ private struct DevicesSettingsView: View {
             await app.refreshDevices()
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("会话与设备")
+        .navigationTitle("多设备管理")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await app.refreshDevices()
@@ -833,27 +884,42 @@ private struct DevicesSettingsView: View {
     }
 }
 
-// MARK: - 二级页 6：开发者选项（仅 DEBUG）
+// MARK: - 二级页 7：开发者选项（仅 DEBUG）
 
 #if DEBUG
 private struct DeveloperOptionsView: View {
     @Environment(AppModel.self) private var app
+    @AppStorage("kimi.sidebar.dismissedUpgradeTag") private var isUpgradeTagDismissed = false
+    @AppStorage("kimi.pro.hasPlayedProReveal") private var hasPlayedProReveal = false
+    @AppStorage(ProStore.dismissedRunningSendUpsellKey) private var isRunningSendUpsellDismissed = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 SettingsCard {
-                    Toggle(
-                        "本地解锁 MoonCode Pro 预览",
-                        isOn: Binding(
-                            get: { app.pro.debugProOverride },
-                            set: { enabled in
-                                app.pro.debugProOverride = enabled
-                                app.syncWidgetSnapshot()
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("订阅状态模拟")
+                            .font(.subheadline.weight(.semibold))
+                        Picker(
+                            "订阅状态模拟",
+                            selection: Binding(
+                                get: { app.pro.debugSubscriptionMode },
+                                set: { mode in
+                                    app.pro.debugSubscriptionMode = mode
+                                    app.syncWidgetSnapshot()
+                                }
+                            )
+                        ) {
+                            ForEach(ProStore.DebugSubscriptionMode.allCases) { mode in
+                                Text(mode.title).tag(mode)
                             }
-                        )
-                    )
-                    .frame(minHeight: 36)
+                        }
+                        .pickerStyle(.segmented)
+                        Text("仅 Debug 生效。选「强制免费」可模拟未订阅新用户（含首月特惠），无需删除 Xcode 测试交易。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
                 }
 
                 SettingsCard {
@@ -873,6 +939,61 @@ private struct DeveloperOptionsView: View {
                             Text("\(app.pro.products.count) / 2")
                                 .monospacedDigit()
                         }
+                        Divider()
+                        Button {
+                            isUpgradeTagDismissed = false
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("侧栏「升级 PRO」标签")
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                                Text(isUpgradeTagDismissed ? "恢复显示" : "已显示")
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(isUpgradeTagDismissed ? Palette.kimi : .secondary)
+                            }
+                            .frame(minHeight: 28)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!isUpgradeTagDismissed)
+                        Divider()
+                        Button {
+                            isRunningSendUpsellDismissed = false
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("运行中发送 3 秒 Pro 提示")
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                                Text(isRunningSendUpsellDismissed ? "恢复展示" : "未关闭")
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(isRunningSendUpsellDismissed ? Palette.kimi : .secondary)
+                            }
+                            .frame(minHeight: 28)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!isRunningSendUpsellDismissed)
+                        Divider()
+                        Button {
+                            hasPlayedProReveal = false
+                            if !app.pro.isPro {
+                                app.pro.debugSubscriptionMode = .forcePro
+                                app.syncWidgetSnapshot()
+                            }
+                            app.pro.presentPaywall()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("首次订阅庆祝动画")
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                                Text("预览重播")
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(Palette.kimi)
+                            }
+                            .frame(minHeight: 28)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
                         Divider()
                         Button {
                             Task {

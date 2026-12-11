@@ -1,14 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// MoonCode 可选桌面图标定义（默认 + 5 款 Pro 专属配色）。
+/// MoonCode 可选桌面图标定义（默认 + Pro 专属图标）。
 enum MoonAppIcon: String, CaseIterable, Identifiable, Sendable {
     case `default` = "Default"
-    case midnight = "AppIconMidnight"
-    case nebula = "AppIconNebula"
-    case terminal = "AppIconTerminal"
-    case sunset = "AppIconSunset"
-    case titanium = "AppIconTitanium"
+    case kimiGirl = "AppIconKimiGirl"
+    case kimiGirlBlue = "AppIconKimiGirlBlue"
+    case kimiGirlClassic = "AppIconKimiGirlClassic"
 
     var id: String { rawValue }
 
@@ -24,22 +22,18 @@ enum MoonAppIcon: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .default: "经典月蓝"
-        case .midnight: "极夜黑曜"
-        case .nebula: "星云幻紫"
-        case .terminal: "终端极客"
-        case .sunset: "日落熔岩"
-        case .titanium: "原色钛灰"
+        case .kimiGirl: "Kimi娘"
+        case .kimiGirlBlue: "Kimi娘"
+        case .kimiGirlClassic: "Kimi娘"
         }
     }
 
     var subtitle: String {
         switch self {
         case .default: "默认配色"
-        case .midnight: "深空发光眼"
-        case .nebula: "满档紫罗兰"
-        case .terminal: "翡翠黑客风"
-        case .sunset: "暖调珊瑚橙"
-        case .titanium: "极简金属灰"
+        case .kimiGirl: "黑色背景"
+        case .kimiGirlBlue: "蓝色背景"
+        case .kimiGirlClassic: "经典形象"
         }
     }
 
@@ -80,11 +74,6 @@ struct AppIconPickerView: View {
                         iconCard(icon)
                     }
                 }
-
-                Text("所有图标均原生支持 iOS 浅色、深色与色调主屏模式；切换时系统会弹出确认提示。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
             }
             .padding(.horizontal, 20)
             .padding(.top, 12)
@@ -115,7 +104,7 @@ struct AppIconPickerView: View {
                 MoonIcon("mc-lock", size: 18)
                     .foregroundStyle(Palette.kimi)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("升级 MoonCode Pro 解锁全部 6 款图标")
+                    Text("升级 MoonCode Pro 解锁专属图标")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                     Text("首月 ¥6 起 · 随时切换")

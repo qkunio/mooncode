@@ -5,11 +5,9 @@ import SwiftUI
 
 struct SidebarView: View {
     /// 侧栏头部放进顶栏的方式：非 Duo 设备保持 `.inline`（不放进顶栏）；
-    /// Duo `NavigationSplitView` 用 `.principal` 与系统收起按钮同行齐平；
-    /// Duo 内屏竖屏独立 `NavigationStack` 无右侧按钮，用 `.leading` 与下方列表左对齐。
+    /// Duo 顶栏场景使用 `.navigationBarLeading` 与右侧聊天顶栏水平齐平。
     enum HeaderStyle {
         case inline
-        case navigationBarPrincipal
         case navigationBarLeading
     }
 
@@ -26,12 +24,17 @@ struct SidebarView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("kimi.showsDevicesInSidebar") private var showsDevicesInSidebar = true
+    @AppStorage("kimi.sidebar.dismissedUpgradeTag") private var isUpgradeTagDismissed = false
     @State private var collapsed: Set<String> = []
     @State private var isAddingWorkspace = false
     @State private var isShowingAccount = false
     @State private var renaming: SessionSummary?
     @State private var renameText = ""
     @State private var deleting: SessionSummary?
+
+    private var showsUpgradeTag: Bool {
+        !app.pro.isPro && !isUpgradeTagDismissed
+    }
 
     private var shouldPollDevices: Bool {
         isVisible && showsDevicesInSidebar && scenePhase == .active
@@ -64,18 +67,10 @@ struct SidebarView: View {
         }
         .ignoresSafeArea(ignoresKeyboard ? .keyboard : [], edges: .bottom)
         .toolbar {
-            if headerStyle == .navigationBarPrincipal {
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 0) {
-                        brandTitle
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.leading, 4)
-                }
-            } else if headerStyle == .navigationBarLeading {
+            if headerStyle == .navigationBarLeading {
                 ToolbarItem(placement: .topBarLeading) {
                     brandTitle
-                        .fixedSize()
+                        .fixedSize(horizontal: !showsUpgradeTag, vertical: true)
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
@@ -130,19 +125,72 @@ struct SidebarView: View {
     // MARK: 头部
 
     private var brandTitle: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             KimiFace(animating: false)
                 .scaleEffect(1.25)
                 .frame(width: 30, height: 20)
-            (Text("Moon").foregroundStyle(Palette.kimi) + Text(" Code"))
-                .font(.system(.title2, weight: .black))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            HStack(alignment: .center, spacing: 8) {
+                (Text("Moon").foregroundStyle(Palette.kimi) + Text(" Code"))
+                    .font(.system(.title2, weight: .black))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                if app.pro.isPro {
+                    proTag
+                } else if !isUpgradeTagDismissed {
+                    upgradeProTag
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+            }
         }
+    }
+
+    private var proTag: some View {
+        Text("PRO")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(Palette.kimi, in: .capsule)
+            .fixedSize()
+    }
+
+    private var upgradeProTag: some View {
+        HStack(alignment: .center, spacing: 0) {
+            Button {
+                app.pro.presentPaywall()
+            } label: {
+                Text("升级 PRO")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .padding(.leading, 8)
+                    .padding(.trailing, 2)
+                    .frame(height: 20)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.snappy(duration: 0.22)) {
+                    isUpgradeTagDismissed = true
+                }
+            } label: {
+                MoonIcon("mc-close", size: 12)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 16, height: 20)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 4)
+            .accessibilityLabel("隐藏升级 PRO 标签")
+        }
+        .background(Palette.kimi, in: .capsule)
+        .fixedSize()
     }
 
     private var header: some View {
         brandTitle
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 44)
     }
 

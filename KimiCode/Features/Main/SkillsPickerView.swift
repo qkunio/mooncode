@@ -41,7 +41,7 @@ struct SkillsPickerSheet: View {
         NavigationStack {
             Group {
                 if isLoading && skills.isEmpty {
-                    ProgressView("正在读取电脑端 Skills…")
+                    ProgressView("正在读取电脑端技能…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let errorMessage, skills.isEmpty {
                     ContentUnavailableView {
@@ -55,13 +55,13 @@ struct SkillsPickerSheet: View {
                 } else if filtered.isEmpty {
                     ContentUnavailableView {
                         Label {
-                            Text(skills.isEmpty ? "当前工作区暂无可用 Skills" : "没有匹配的 Skill")
+                            Text(skills.isEmpty ? "当前工作区暂无可用技能" : "没有匹配的技能")
                         } icon: {
                             MoonIcon("mc-skill-bolt", size: 36)
                         }
                     } description: {
                         Text(skills.isEmpty
-                             ? "在电脑端工作区或 ~/.kimi-code/skills 中配置 Skills 后会自动同步到这里。"
+                             ? "在电脑端工作区或 ~/.kimi-code/skills 中配置技能后会自动同步到这里。"
                              : "试试换个关键词搜索。")
                     }
                 } else {
@@ -102,9 +102,9 @@ struct SkillsPickerSheet: View {
                     .refreshable { await onRefresh() }
                 }
             }
-            .navigationTitle("导入 Skills")
+            .navigationTitle("导入技能")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索 Skill 名称或用途")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索技能名称或用途")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     SheetCloseButton()
@@ -134,13 +134,11 @@ struct SlashSkillSuggestionsBar: View {
             if lhs.sourceOrder != rhs.sourceOrder { return lhs.sourceOrder < rhs.sourceOrder }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
-        guard !keyword.isEmpty else { return Array(sorted.prefix(6)) }
-        return Array(
-            sorted.filter {
-                $0.name.lowercased().contains(keyword)
-                    || $0.description.lowercased().contains(keyword)
-            }.prefix(6)
-        )
+        guard !keyword.isEmpty else { return sorted }
+        return sorted.filter {
+            $0.name.lowercased().contains(keyword)
+                || $0.description.lowercased().contains(keyword)
+        }
     }
 
     var body: some View {
@@ -150,7 +148,7 @@ struct SlashSkillSuggestionsBar: View {
                     HStack(spacing: 10) {
                         MoonIcon("mc-skill-bolt", size: 16)
                             .foregroundStyle(Palette.kimi)
-                        Text("输入 / 快捷导入电脑端 Skills")
+                        Text("快捷导入电脑端技能")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.primary)
                         ProBadge()
@@ -167,7 +165,7 @@ struct SlashSkillSuggestionsBar: View {
             } else if isLoading && skills.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("正在加载可用 Skills…")
+                    Text("正在加载可用技能…")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
@@ -178,7 +176,7 @@ struct SlashSkillSuggestionsBar: View {
                 HStack(spacing: 8) {
                     MoonIcon("mc-skill-bolt", size: 14)
                         .foregroundStyle(.secondary)
-                    Text(skills.isEmpty ? "当前工作区暂无 Skills" : "没有匹配「/\(query)」的 Skill")
+                    Text(skills.isEmpty ? "当前工作区暂无技能" : "没有匹配「/\(query)」的技能")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
@@ -186,51 +184,66 @@ struct SlashSkillSuggestionsBar: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
             } else {
-                ForEach(Array(matches.enumerated()), id: \.element.id) { index, skill in
-                    Button {
-                        onSelect(skill)
-                    } label: {
-                        HStack(spacing: 10) {
-                            MoonIcon("mc-skill-bolt", size: 15)
-                                .foregroundStyle(Palette.kimi)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text("/\(skill.name)")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Text(skill.sourceTitle)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1.5)
-                                        .background(Color.primary.opacity(0.06), in: .capsule)
-                                }
-                                if !skill.description.isEmpty {
-                                    Text(skill.description)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
+                ViewThatFits(in: .vertical) {
+                    skillRows
+                    ScrollView {
+                        skillRows
+                    }
+                    .scrollIndicators(.visible)
+                }
+                .frame(maxHeight: 224)
+            }
+        }
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(.rect(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        }
+        .contentShape(.rect(cornerRadius: 20, style: .continuous))
+        .shadow(color: .black.opacity(0.12), radius: 16, y: 4)
+    }
+
+    private var skillRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(matches.enumerated()), id: \.element.id) { index, skill in
+                Button {
+                    onSelect(skill)
+                } label: {
+                    HStack(spacing: 10) {
+                        MoonIcon("mc-skill-bolt", size: 15)
+                            .foregroundStyle(Palette.kimi)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text("/\(skill.name)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(skill.sourceTitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.primary.opacity(0.06), in: .capsule)
                             }
-                            Spacer(minLength: 4)
+                            if !skill.description.isEmpty {
+                                Text(skill.description)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .contentShape(.rect)
+                        Spacer(minLength: 4)
                     }
-                    .buttonStyle(.plain)
-                    if index + 1 < matches.count {
-                        Divider().padding(.leading, 38)
-                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                if index + 1 < matches.count {
+                    Divider().padding(.leading, 38)
                 }
             }
         }
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
     }
 }

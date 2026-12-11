@@ -2,25 +2,18 @@ import SwiftUI
 
 /// 付费墙里的单个权益「剧照」：上半部是等比缩小的真实界面样张，下半部是一句话说明。
 ///
-/// 四个页面高度完全一致（副标题固定预留两行），因此可以横向分页而不出现错位。
+/// 各个页面高度完全一致（副标题固定预留两行），因此可以横向分页而不出现错位。
 struct ProFeatureVignette: View {
     let feature: ProFeature
     var isHighlighted = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .center, spacing: 0) {
             stage
                 .frame(maxWidth: .infinity)
                 .frame(height: 150)
-                .background(
-                    LinearGradient(
-                        colors: [Palette.kimi.opacity(0.14), Palette.kimi.opacity(0.03)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .center, spacing: 5) {
                 HStack(spacing: 7) {
                     Text(feature.title)
                         .font(.headline)
@@ -36,13 +29,29 @@ struct ProFeatureVignette: View {
                 Text(feature.subtitle)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
                     .lineLimit(2, reservesSpace: true)
             }
+            .frame(maxWidth: .infinity, alignment: .center)
             .padding(.horizontal, 20)
             .padding(.vertical, 17)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground))
+        .frame(maxWidth: .infinity, alignment: .center)
+        .background {
+            Color(.secondarySystemGroupedBackground)
+                .overlay {
+                    LinearGradient(
+                        stops: [
+                            .init(color: Palette.kimi.opacity(0.15), location: 0.0),
+                            .init(color: Palette.kimi.opacity(0.07), location: 0.48),
+                            .init(color: Palette.kimi.opacity(0.02), location: 0.68),
+                            .init(color: Palette.kimi.opacity(0.0), location: 0.85),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+        }
         .clipShape(.rect(cornerRadius: 28, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
@@ -53,11 +62,95 @@ struct ProFeatureVignette: View {
     @ViewBuilder
     private var stage: some View {
         switch feature {
+        case .steerAndQueue: SteerQueueVignette()
         case .voiceInput: VoiceVignette()
         case .skills: SkillsVignette()
         case .usageWidget: WidgetVignette()
         case .appIcons: IconsVignette()
         }
+    }
+}
+
+// MARK: - 消息排队与插话：运行中排队依次执行或直接插话
+
+private struct SteerQueueVignette: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(Palette.kimi)
+                    .frame(width: 7, height: 7)
+                Text("Agent 运行中…")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    Text("排队")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("2")
+                        .font(.system(size: 10, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .frame(width: 16, height: 16)
+                        .background(Palette.kimi, in: .circle)
+                }
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 32)
+            .background(Color(.secondarySystemGroupedBackground), in: .capsule)
+            .overlay {
+                Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            }
+
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text("排队")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.06), in: .capsule)
+                    Text("补齐单测并提交")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    MoonIcon("mc-clock", size: 12)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+
+                Divider().padding(.leading, 12)
+
+                HStack(spacing: 8) {
+                    Text("插话")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.kimi)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Palette.kimi.opacity(0.12), in: .capsule)
+                    Text("先改登录态校验")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    MoonIcon("mc-arrow-up", size: 12)
+                        .foregroundStyle(Palette.kimi)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+            }
+            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+        }
+        .frame(width: 246)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -124,7 +217,7 @@ private struct SkillsVignette: View {
                 Text("/")
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
                     .foregroundStyle(Palette.kimi)
-                Text("调用 Skill")
+                Text("调用技能")
                     .font(.footnote)
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 0)
@@ -223,15 +316,18 @@ private struct WidgetVignette: View {
                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
+        .scaleEffect(0.80)
+        .frame(width: 120, height: 120)
+        .padding(.top, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-// MARK: - App 图标：多款配色随心切换
+// MARK: - App 图标：专属个性图标随心切换
 
 private struct IconsVignette: View {
-    private let icons: [MoonAppIcon] = [.midnight, .nebula, .terminal, .sunset]
-    private let picked: MoonAppIcon = .nebula
+    private let icons: [MoonAppIcon] = [.default, .kimiGirl, .kimiGirlBlue, .kimiGirlClassic]
+    private let picked: MoonAppIcon = .kimiGirlClassic
 
     var body: some View {
         HStack(spacing: 11) {

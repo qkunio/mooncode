@@ -145,7 +145,7 @@ struct MainView: View {
                 showsSidebarToggle: true,
                 isSidebarVisible: isRegularSidebarVisible,
                 isAccessibilityHidden: false,
-                toggleSidebar: toggleNarrowSidebar
+                toggleSidebar: toggleRegularSidebar
             )
             .frame(width: detailWidth)
             .frame(maxHeight: .infinity)
@@ -158,16 +158,19 @@ struct MainView: View {
                 close: {},
                 isVisible: isRegularSidebarVisible,
                 isPersistent: true,
-                headerStyle: hasDuoVerticalBar ? .navigationBarPrincipal : .inline,
+                headerStyle: hasDuoVerticalBar ? .navigationBarLeading : .inline,
                 ignoresKeyboard: hasDuoVerticalBar
             )
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
+            .toolbar(removing: .sidebarToggle)
+            .toolbarVisibility(hasDuoVerticalBar ? .visible : .hidden, for: .navigationBar)
         } detail: {
             chatNavigation(
-                showsSidebarToggle: false,
+                showsSidebarToggle: true,
                 isSidebarVisible: isRegularSidebarVisible,
                 isAccessibilityHidden: false,
-                toggleSidebar: {}
+                toggleSidebar: toggleRegularSidebar,
+                removesSystemSidebarToggle: true
             )
         }
         .navigationSplitViewStyle(.balanced)
@@ -248,7 +251,8 @@ struct MainView: View {
         showsSidebarToggle: Bool,
         isSidebarVisible: Bool,
         isAccessibilityHidden: Bool,
-        toggleSidebar: @escaping () -> Void
+        toggleSidebar: @escaping () -> Void,
+        removesSystemSidebarToggle: Bool = false
     ) -> some View {
         NavigationStack {
             ChatScreen(
@@ -257,10 +261,12 @@ struct MainView: View {
                 isAccessibilityHidden: isAccessibilityHidden,
                 toggleSidebar: toggleSidebar
             )
+            .toolbar(removing: removesSystemSidebarToggle ? .sidebarToggle : nil)
         }
+        .toolbar(removing: removesSystemSidebarToggle ? .sidebarToggle : nil)
     }
 
-    private func toggleNarrowSidebar() {
+    private func toggleRegularSidebar() {
         withAnimation(.smooth(duration: 0.25)) {
             isRegularSidebarVisible.toggle()
         }
