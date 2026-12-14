@@ -107,7 +107,7 @@ struct AppIconPickerView: View {
                     Text("升级 MoonCode Pro 解锁专属图标")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text("首月 ¥6 起 · 随时切换")
+                    Text("解锁全部精选图标，随时切换")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

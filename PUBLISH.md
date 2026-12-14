@@ -7,20 +7,20 @@
 
 ## 1. 当前发布现状
 
-- **更新日期**：2026-12-13
+- **更新日期**：2026-12-14
 - **GitHub 仓库**：`qkunio/mooncode`（Public，GitHub Actions `xcode-27` Runner 免费）
 - **Bundle ID**：主 App `com.qinkun.kimicode`（不可变更）；桌面小组件扩展 `com.qinkun.kimicode.widget`（共享 App Group `group.com.qinkun.kimicode`）
 - **App Store 名称**：MoonCode - KimiCode远程控制客户端
 - **目标语言**：仅简体中文（`zh-Hans`）
 - **上架策略**：审核通过后自动上架（`AFTER_APPROVAL`）
 - **MoonCode Pro 订阅内购就绪状态**：
-  - 订阅组 `MoonCode Pro`（Group ID **`22691867`**）、`com.qinkun.kimicode.pro.yearly` 与 `com.qinkun.kimicode.pro.monthly` 当前均为 **`等待审核（随 1.12 于 2026-12-13 重新提交）`**，Paid Apps 协议有效；端侧 `ProStore.swift` 与本地调试 `Config/MoonCodePro.storekit` 已对齐真实 Group ID `22691867`。
+  - 订阅组 `MoonCode Pro`（Group ID **`22691867`**）、`com.qinkun.kimicode.pro.yearly` 与 `com.qinkun.kimicode.pro.monthly` 当前均为 **`可供审核`**（因关联的 `1.12` 版本于 2026-12-14 触发 `3.1.2(c)` 被拒，暂无法批准，待修包重提），Paid Apps 协议有效；端侧 `ProStore.swift` 与本地调试 `Config/MoonCodePro.storekit` 已对齐真实 Group ID `22691867`。
   - `com.qinkun.kimicode.widget` App ID 与 App Group `group.com.qinkun.kimicode` 已就绪。
 - **签名证书有效期**：`Apple Distribution` 证书有效期至 **2027-11-25**（到期前需重新导出 `.p12` 更新 Secret）
 - **Xcode Cloud**：原 `Default`（监听 `main` 分支自动 Archive）工作流已于 2026-11-25 停用，发版统一走 GitHub Actions。
 - **当前线上 / 审核状态**：
   - 线上当前可分发版本：**`1.11`**（Tag `v1.11`，构建号 `20261207.2`，**已上架（可分发）**；2026-12-07 首次通过 `xcode-27` / `Xcode 27.2` / `iPhoneOS 27.2 SDK` 全自动 Archive、上传并建版，补齐 iPhone Duo 外屏/内屏配图后过审上架，后续版本自动继承 Duo 配图）。
-  - 在审版本：**`1.12`**（Tag `v1.12`，构建号 `20261211.4`，**等待审核（`AFTER_APPROVAL`）**）：2026-12-11 通过 `xcode-27` 双 Target（`KimiCode` + `KimiCodeWidget`）CI 流程（`submit_for_review: false`）完成 Archive、上传 App Store Connect、创建 `1.12`（`AFTER_APPROVAL`）、写入 `zh-Hans` 更新日志、绑定 Build 并创建 GitHub Release `v1.12`；随后在网页端更新 18 张全新 iPhone（6.3"/6.5"）与 iPad（13"）截图（保留既有 iPhone Duo 截图），并于 2026-12-11 23:16 与首次 `MoonCode Pro` 订阅组（`22691867`）及年订/月订方案（共 4 个提交项目）一起提审。2026-12-12 08:31 收到 Apple 自动拒审消息（`3.1.2 Business: Payments - Subscriptions`，App Store 元数据缺少使用条款 EULA 链接），2026-12-12 20:08 在 `zh-Hans` App 描述中补齐 Apple 标准 EULA 链接（`https://www.apple.com/legal/internet-services/itunes/dev/stdeula/`）后直接重新提审；随后又因 `2.1(a)`（英文 iPad 审核员点击了 Kimi OAuth 登录而未进入演示模式）被退回，于 2026-12-13 取消勾选 `需要登录`（`Sign-in required`）、在 `App 审核信息 → 备注` 中更新英文版演示模式（Demonstration Mode）逐步操作指引并回复 App Review 后重新提交（未重传包），全部 4 项现已恢复 **`等待审核（AFTER_APPROVAL）`**。
+  - 在审版本：**`1.12`**（Tag `v1.12`，构建号 `20261211.4`，**已拒绝（`3.1.2(c)`）**）：2026-12-11 通过 `xcode-27` 双 Target（`KimiCode` + `KimiCodeWidget`）CI 流程（`submit_for_review: false`）完成 Archive、上传 App Store Connect、创建 `1.12`（`AFTER_APPROVAL`）、写入 `zh-Hans` 更新日志、绑定 Build 并创建 GitHub Release `v1.12`；随后在网页端更新 18 张全新 iPhone（6.3"/6.5"）与 iPad（13"）截图（保留既有 iPhone Duo 截图），并于 2026-12-11 23:16 与首次 `MoonCode Pro` 订阅组（`22691867`）及年订/月订方案（共 4 个提交项目）一起提审。2026-12-12 08:31 收到 Apple 自动拒审消息（`3.1.2 Business: Payments - Subscriptions`，App Store 元数据缺少使用条款 EULA 链接），2026-12-12 20:08 在 `zh-Hans` App 描述中补齐 Apple 标准 EULA 链接（`https://www.apple.com/legal/internet-services/itunes/dev/stdeula/`）后直接重新提审；2026-12-12 21:49 因 `2.1(a)`（英文 iPad 审核员点击了 Kimi OAuth 登录而未进入演示模式）被退回，于 2026-12-13 10:50 取消勾选 `需要登录`（`Sign-in required`）、在 `App 审核信息 → 备注` 中更新英文版演示模式（Demonstration Mode）逐步操作指引并回复 App Review 后重新提交（未重传包）；**2026-12-14 11:04（iPhone 17 Pro Max 复审）因 `Guideline 3.1.2(c) - Business - Payments - Subscriptions` 再次被拒**（附件 `Screenshot-1214-110353.png`）：付费墙（`ProPaywallView.swift`）将年度订阅的折算月价（`$0.83 /月`）以大字号加粗展示，比实际计费总额（`按年支付 $9.99`）更醒目，且月度订阅同样以首月特惠价（`$0.99 /首月`）为主视觉而将常规计费价（`次月起 $2.99/月`）置于次要小字。需修改客户端付费墙价格层级（确保实际计费金额/正价为最清晰醒目的主视觉，折算月价与首月优惠价居次要位置和字号），重新打包上传新构建后再重新提交。
   - `qkunio/mooncode-bot` 已同步兼容至 Kimi Code `2.10.0` 并保持 `release.auto: true`。
 
 ### 自动化接入清单
@@ -129,11 +129,12 @@ git push origin v1.10
 ```
 > 注意：必须使用 **带注释的 Tag（`-a`）**，轻量 Tag 没有更新日志文本会被工作流拦截报错。
 
-### 方式三：手动触发 / 仅传包不提审
+### 方式三：手动触发 / 仅传包不提审 / 拒审重打同版本
 在 GitHub 仓库 **Actions → Release to App Store → Run workflow** 中：
-- 填入已存在的 `tag`（如 `v1.10`）；
+- 填入已存在的 `tag`（如 `v1.12`，用于确定版本号与默认更新日志）；
+- 如需为被拒版本基于最新 `main` 代码重打新构建号，可在 `ref` 填入 `main`（留空则默认检出 `tag` 指向的提交）；
 - 可选填写 `release_notes` 覆盖 Tag 注释；
-- 如需先只上传并填写更新日志、暂不点提审，将 `submit_for_review` 设为 `false`。
+- 如需先只上传、绑定新 Build 并保留手动提审（如回复 App Review 或随首次内购提交），将 `submit_for_review` 设为 `false`。
 
 ### 方式四：通过 `Config/release-manifest.json` 触发（支持 GitHub MCP / 网页端）
 在 `main` 分支更新 `Config/release-manifest.json` 并提交：
@@ -175,7 +176,7 @@ gh run list --workflow=release.yml
 
 | App Store 版本 | 包内版本 / Build | Git Tag | 日期 | 发布方式 | 状态 | 备注 |
 |---|---|---|---|---|---|---|
-| `1.12` | `1.12` / `20261211.4` | `v1.12` | 2026-12-11 | GitHub Actions（`xcode-27`，`--skip-submit`）+ 网页端更新截图并随 Pro 订阅一起提审 | 等待审核（`AFTER_APPROVAL`） | 首次双 Target（`KimiCode` + `KimiCodeWidget`）CI 自动打包上传，随 `MoonCode Pro` 订阅组（`22691867`，年订 + 月订）共 4 项于 12-11 23:16 送审；12-12 08:31 触发 `3.1.2` 拒审（缺 EULA 链接），在 `zh-Hans` App 描述补齐 Apple 标准 EULA 链接（`https://www.apple.com/legal/internet-services/itunes/dev/stdeula/`）后于 12-12 20:08 重新提交；随后因 `2.1(a)`（英文 iPad 审核员误点 Kimi OAuth 登录而非演示模式）被退回，于 2026-12-13 取消勾选 `需要登录`（`Sign-in required`）、更新 `App 审核信息 → 备注` 的英文演示模式逐步指引并回复 App Review 后重新提交（未重传包），全部 4 项恢复等待审核（`AFTER_APPROVAL`）；含运行中消息排队与插话、长按语音输入、技能快捷导入、桌面/锁屏用量小组件、Kimi娘 专属图标、三排横向滚轮模型选择器、全站 MoonIcon 图标统一与 18 张全新 iPhone/iPad 宣传图 |
+| `1.12` | `1.12` / `20261211.4` | `v1.12` | 2026-12-11 | GitHub Actions（`xcode-27`，`--skip-submit`）+ 网页端更新截图并随 Pro 订阅一起提审 | 已拒绝（`3.1.2(c)`） | 首次双 Target（`KimiCode` + `KimiCodeWidget`）CI 自动打包上传，随 `MoonCode Pro` 订阅组（`22691867`，年订 + 月订）共 4 项于 12-11 23:16 送审；12-12 08:31 触发 `3.1.2` 拒审（缺 EULA 链接），在 `zh-Hans` App 描述补齐 Apple 标准 EULA 链接后于 12-12 20:08 重提；12-12 21:49 因 `2.1(a)`（英文 iPad 审核员误点 Kimi OAuth 登录）被退回，12-13 10:50 取消勾选 `需要登录`、更新英文演示模式指引并回复后重提；**12-14 11:04 因 `3.1.2(c)`（付费墙将折算月价/首月优惠价展示得比实际计费总额更醒目）被拒**，需修改 `ProPaywallView.swift` 并重传包后重提；含运行中消息排队与插话、长按语音输入、技能快捷导入、桌面/锁屏用量小组件、Kimi娘 专属图标、三排横向滚轮模型选择器、全站 MoonIcon 图标统一与 18 张全新 iPhone/iPad 宣传图 |
 | `1.11` | `1.11` / `20261207.2` | `v1.11` | 2026-12-07 | GitHub Actions（`xcode-27`）+ 网页端补 Duo 配图提审 | 已上架（可分发） | 首次以 `Xcode 27.2 / iPhoneOS 27.2 SDK` 自动 Archive、上传并建版；含 iPhone Duo 内外屏全量适配、Duo 外屏/内屏宣传图、Kimi Code `2.9.0` 兼容 |
 | `1.10` | `1.10` / `20261202.3` | `v1.10` | 2026-12-02 | GitHub Actions 自动 | 已上架（可分发） | 首次 CI 全自动跑通并过审上线（切换 `xcode-27` 前的 `Xcode 26.6 / iOS 26.5 SDK` 构建）；流式性能优化、MoonCode 图标焕新、移除用量估算与海报分享、Bug 修复 |
 | `1.9` | `1.8` / `2` | — | 2026-11-24 | Xcode 手动 | 已上架（可分发） | 2026-11-25 确认过审上线；历史版本错位，下版起由 CI 从 `v1.10` 自动对齐 |

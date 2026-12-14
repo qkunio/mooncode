@@ -177,8 +177,12 @@ final class ProStore {
             return "本地调试预览"
         }
         #endif
-        if activeProductID == Self.yearlyProductID { return "年度订阅（¥68/年）" }
-        if activeProductID == Self.monthlyProductID { return "月度订阅（¥18/月）" }
+        if activeProductID == Self.yearlyProductID {
+            return "年度订阅（\(yearlyProduct?.displayPrice ?? ProPlan.yearly.fallbackPriceText)/年）"
+        }
+        if activeProductID == Self.monthlyProductID {
+            return "月度订阅（\(monthlyProduct?.displayPrice ?? ProPlan.monthly.fallbackPriceText)/月）"
+        }
         return "MoonCode Pro"
     }
 

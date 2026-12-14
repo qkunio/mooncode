@@ -97,7 +97,7 @@ struct AccountSheet: View {
                     SettingsNavRowLabel(
                         icon: "mc-credit-card",
                         title: "MoonCode 订阅管理",
-                        trailing: app.pro.isPro ? "MoonCode Pro" : (app.pro.isEligibleForIntroOffer ? "首月 ¥6" : "升级 Pro")
+                        trailing: app.pro.isPro ? "MoonCode Pro" : "升级 Pro"
                     )
                 }
                 .buttonStyle(.plain)

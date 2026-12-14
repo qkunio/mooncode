@@ -4,9 +4,9 @@ import SwiftUI
 /// MoonCode Pro 付费墙。
 ///
 /// 页面只回答三个问题，每个都不需要读第二遍：
-/// 1. 能拿到什么 → 顶部一行标题 + 四张功能剧照（横向分页，看得见界面本身）
-/// 2. 要花多少钱 → 两张并排方案卡，统一折算成「每月多少钱」直接对比
-/// 3. 点下去会发生什么 → 吸底按钮写明本次扣费金额，下面一行说明续费与取消方式
+/// 1. 能拿到什么 → 顶部一行标题 + 功能剧照（横向分页，看得见界面本身）
+/// 2. 要花多少钱 → 两张并排方案卡，主视觉突出实际周期计费金额，折算月价与首月优惠居次要副说明
+/// 3. 点下去会发生什么 → 吸底按钮写明对应周期的计费金额，下面说明续费、首月优惠与取消方式
 struct ProPaywallView: View {
     let highlightedFeature: ProFeature?
 
@@ -358,7 +358,7 @@ struct ProPaywallView: View {
                         .monospacedDigit()
                         .foregroundStyle(.primary)
                     Text(info.unit)
-                        .font(.footnote.weight(.medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
@@ -367,6 +367,7 @@ struct ProPaywallView: View {
                 Text(info.caption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineSpacing(2)
                     .lineLimit(2, reservesSpace: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -400,33 +401,43 @@ struct ProPaywallView: View {
         let caption: String
     }
 
-    /// 年付突出折算月价，月付有首月特惠时突出首月价并将次月正价放在副说明里。
+    /// 两张方案卡均将实际周期计费金额作为主视觉（Guideline 3.1.2(c)），
+    /// 折算月价与首月优惠统一置于次要副说明中。
     private func planDisplay(_ plan: ProPlan) -> PlanDisplay {
         switch plan {
         case .yearly:
+            let yearlyPrice = pro.yearlyProduct?.displayPrice ?? ProPlan.yearly.fallbackPriceText
             return PlanDisplay(
                 badge: yearlySavingsText,
-                price: yearlyPerMonthText,
-                unit: "/月",
-                caption: "按年支付 \(pro.yearlyProduct?.displayPrice ?? "¥68")"
+                price: yearlyPrice,
+                unit: "/年",
+                caption: "按年自动续费\n折合 \(yearlyPerMonthText)/月"
             )
         case .monthly:
-            let regularPrice = pro.monthlyProduct?.displayPrice ?? "¥18"
-            if pro.isEligibleForIntroOffer {
+            let regularPrice = pro.monthlyProduct?.displayPrice ?? ProPlan.monthly.fallbackPriceText
+            if hasMonthlyIntroOffer {
                 return PlanDisplay(
                     badge: "首月特惠",
-                    price: monthlyIntroPriceText,
-                    unit: "/首月",
-                    caption: "次月起 \(regularPrice)/月"
+                    price: regularPrice,
+                    unit: "/月",
+                    caption: "首月优惠 \(monthlyIntroPriceText)\n次月起 \(regularPrice)/月"
                 )
             }
             return PlanDisplay(
                 badge: nil,
                 price: regularPrice,
                 unit: "/月",
-                caption: "按月自动续费"
+                caption: "按月自动续费\n随时可取消"
             )
         }
+    }
+
+    private var hasMonthlyIntroOffer: Bool {
+        guard pro.isEligibleForIntroOffer else { return false }
+        if let monthly = pro.monthlyProduct {
+            return monthly.subscription?.introductoryOffer != nil
+        }
+        return true
     }
 
     /// 商品没加载出来时退回 StoreKit 配置里的价格，两处数字始终由同一套算法得出。
@@ -576,9 +587,11 @@ struct ProPaywallView: View {
                 .buttonStyle(.plain)
                 .disabled(pro.isPurchasing || pro.isRestoring)
 
-                Text("自动续费，可随时在「设置 → Apple 账户 → 订阅」取消")
+                Text(billingDisclosure)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack(spacing: 14) {
@@ -615,15 +628,27 @@ struct ProPaywallView: View {
         .background(.bar)
     }
 
-    /// 按钮上直接写清「这次会扣多少」，不必回看方案卡。
+    /// 按钮上始终清晰写明标准周期计费金额，避免首月特惠价喧宾夺主。
     private var ctaTitle: String {
         switch selectedPlan {
         case .yearly:
-            "开通 Pro · \(pro.yearlyProduct?.displayPrice ?? "¥68") / 年"
+            "开通 Pro · \(pro.yearlyProduct?.displayPrice ?? ProPlan.yearly.fallbackPriceText) / 年"
         case .monthly:
-            pro.isEligibleForIntroOffer
-                ? "开通 Pro · 首月 \(monthlyIntroPriceText)"
-                : "开通 Pro · \(pro.monthlyProduct?.displayPrice ?? "¥18") / 月"
+            "开通 Pro · \(pro.monthlyProduct?.displayPrice ?? ProPlan.monthly.fallbackPriceText) / 月"
+        }
+    }
+
+    private var billingDisclosure: String {
+        switch selectedPlan {
+        case .yearly:
+            let price = pro.yearlyProduct?.displayPrice ?? ProPlan.yearly.fallbackPriceText
+            return "按 \(price)/年自动续费，可随时在「设置 → Apple 账户 → 订阅」取消"
+        case .monthly:
+            let price = pro.monthlyProduct?.displayPrice ?? ProPlan.monthly.fallbackPriceText
+            if hasMonthlyIntroOffer {
+                return "首月优惠 \(monthlyIntroPriceText)，次月起按 \(price)/月自动续费，可随时取消"
+            }
+            return "按 \(price)/月自动续费，可随时在「设置 → Apple 账户 → 订阅」取消"
         }
     }
 }

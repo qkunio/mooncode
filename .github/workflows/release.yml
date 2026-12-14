@@ -10,6 +10,11 @@ on:
         description: 'Existing Git tag to release (e.g. v1.9)'
         required: true
         type: string
+      ref:
+        description: 'Optional Git ref/branch/SHA to build (defaults to tag; useful for rebuilding a rejected version)'
+        required: false
+        type: string
+        default: ''
       release_notes:
         description: 'Optional override for zh-Hans release notes (defaults to Git tag annotation)'
         required: false
@@ -26,6 +31,11 @@ on:
         description: 'Existing Git tag to release (e.g. v1.10)'
         required: true
         type: string
+      ref:
+        description: 'Optional Git ref/branch/SHA to build (defaults to tag)'
+        required: false
+        type: string
+        default: ''
       release_notes:
         description: 'Optional override for zh-Hans release notes (defaults to Git tag annotation)'
         required: false
@@ -65,7 +75,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.ref || inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Resolve version, build number, and release notes
