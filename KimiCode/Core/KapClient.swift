@@ -346,7 +346,7 @@ struct KapClient: Sendable {
                 body: SteerBody(promptIDs: promptIDs)
             )
             return
-        } catch let KapError.api(code, _) where code == 40402 {
+        } catch let KapError.api(code, _) where code == KapErrorCode.promptNotFound {
             return
         } catch KapError.http(status: 404, body: _), KapError.http(status: 405, body: _) {
         } catch let KapError.api(code, _) where code == KapErrorCode.notFound {
@@ -359,7 +359,7 @@ struct KapClient: Sendable {
                     "sessions/\(sessionID)/prompts/\(promptID):steer",
                     body: Empty()
                 )
-            } catch let KapError.api(code, _) where code == 40402 {
+            } catch let KapError.api(code, _) where code == KapErrorCode.promptNotFound {
             }
         }
     }
@@ -641,6 +641,16 @@ struct KapClient: Sendable {
         do {
             envelope = try JSONDecoder().decode(Envelope<Response>.self, from: data)
         } catch {
+            // 新版批量 steer 的 PROMPT_NOT_FOUND 可能不是旧数字信封。只豁免这个路由上
+            // 显式命名的竞态错误；其它命名错误与解码失败仍原样抛出。
+            if path.hasSuffix("/prompts:steer"),
+               let promptError = try? JSONDecoder().decode(PromptSteerErrorEnvelope.self, from: data),
+               promptError.isPromptNotFound {
+                throw KapError.api(
+                    code: KapErrorCode.promptNotFound,
+                    message: promptError.promptNotFoundMessage
+                )
+            }
             if let error = try? JSONDecoder().decode(ErrorEnvelope.self, from: data),
                error.code != KapErrorCode.ok {
                 throw KapError.api(code: error.code, message: error.msg)

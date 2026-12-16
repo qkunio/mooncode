@@ -32,6 +32,29 @@ struct ErrorEnvelope: Decodable {
     }
 }
 
+/// 2.10.1+ 批量 steer 可能直接返回命名错误，不再包旧版数字信封。
+/// 只建模明确的错误标识；调用方仍须限定路由并核对 `PROMPT_NOT_FOUND`。
+struct PromptSteerErrorEnvelope: Decodable {
+    let code: String?
+    let message: String?
+    let msg: String?
+    let error: Detail?
+
+    struct Detail: Decodable {
+        let code: String?
+        let message: String?
+        let msg: String?
+    }
+
+    var isPromptNotFound: Bool {
+        code == "PROMPT_NOT_FOUND" || error?.code == "PROMPT_NOT_FOUND"
+    }
+
+    var promptNotFoundMessage: String {
+        message ?? msg ?? error?.message ?? error?.msg ?? "PROMPT_NOT_FOUND"
+    }
+}
+
 /// 用得上的业务错误码，来自 `packages/kap-server/src/protocol/error-codes.ts`。
 enum KapErrorCode {
     static let ok = 0
@@ -44,6 +67,7 @@ enum KapErrorCode {
     /// 模型解析不到已配置的 provider（电脑上删了这个模型）。
     static let modelNotResolved = 40113
     static let notFound = 40401
+    static let promptNotFound = 40402
     static let fileNotFound = 40409
     static let fileTooLarge = 41302
     static let filePathEscapesWorkspace = 41304

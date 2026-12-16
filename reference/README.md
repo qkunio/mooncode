@@ -82,3 +82,18 @@ curl -H "Authorization: Bearer $REFRESH_TOKEN" \
   结果，界面展示失败状态与错误信息；旧服务端及旧记录缺少 `outcome` 时仍按 `completed` 处理。
 - 回归覆盖 GET turns 完整信封、WS `turns`、`item.started` / `item.ended` / `item.updated`，以及成功、失败、
   缺省 `outcome` 和旧字符串错误。
+
+## 2.10.1 队列立即发送错误响应兼容（2026-12-16）
+
+已对照 Kimi Code 2.10.1（`a0315bca`）的 KAP 契约：
+
+- `POST /sessions/{id}/prompts:steer` 的 `PROMPT_NOT_FOUND` 竞态响应可能不再使用旧版
+  `{code,msg,data,request_id}` 数字信封。iOS 只在该路由识别顶层或 `error` 对象内显式的
+  `code == "PROMPT_NOT_FOUND"`，映射为既有 40402 分支并继续按成功处理；其它命名错误及解码失败照常抛出。
+- 旧数字信封 `code == 40402`、路由不存在时的旧接口回退均保留。ChatModel 因此不会因消息已开始执行的
+  正常竞态误报失败或把消息重新插回本地队列；回归同时覆盖新旧响应及非目标路由、非目标错误。
+- **本次构建必需的 SDK 隔离（非协议或 UI 行为变更）**：仓库原有三处 Duo 工具栏代码引用 iOS 27.1 的
+  `toolbarVerticalBehavior`、`axisBehavior` 与 `toolbarVerticalEdge`。指定验证环境 Xcode 26.6 / SwiftUI 7.5.3
+  即使处于 `if #available(iOS 27.1, *)` 内也分别报 `cannot find ... in scope`，导致本次指定的 `xcodebuild`
+  无法完成。三处仅用 `canImport(SwiftUI, _version: 8.1)` 隔离接口声明：旧 SDK 走原有 `self` / `false`
+  可用性回退，新 SDK 保留原 iOS 27.1 分支。加入隔离前构建复现上述错误，加入后指定构建通过。
