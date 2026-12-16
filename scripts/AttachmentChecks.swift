@@ -121,6 +121,42 @@ struct AttachmentChecks {
                       onSessionCreated: { _ in }, onConfigChanged: { _ in })
         }
 
+        // Batch steer accepts both the legacy numeric envelope and the named PROMPT_NOT_FOUND race.
+        func checkSteerError(
+            _ body: String,
+            expectedCode: Int?,
+            path: String = "sessions/session-1/prompts:steer"
+        ) {
+            do {
+                let _: JSONValue = try KapClient.decodeEnvelope(Data(body.utf8), status: 200, path: path)
+                preconditionFailure("Expected steer error decoding to fail")
+            } catch let KapError.api(code, _) {
+                precondition(code == expectedCode)
+            } catch KapError.decoding {
+                precondition(expectedCode == nil)
+            } catch {
+                preconditionFailure("Unexpected steer error: \(error)")
+            }
+        }
+        checkSteerError(
+            #"{"code":40402,"msg":"already running","data":null,"request_id":"old"}"#,
+            expectedCode: KapErrorCode.promptNotFound
+        )
+        checkSteerError(
+            #"{"code":"PROMPT_NOT_FOUND","message":"already running"}"#,
+            expectedCode: KapErrorCode.promptNotFound
+        )
+        checkSteerError(
+            #"{"error":{"code":"PROMPT_NOT_FOUND","message":"already running"}}"#,
+            expectedCode: KapErrorCode.promptNotFound
+        )
+        checkSteerError(#"{"code":"SESSION_NOT_FOUND","message":"missing"}"#, expectedCode: nil)
+        checkSteerError(
+            #"{"code":"PROMPT_NOT_FOUND","message":"already running"}"#,
+            expectedCode: nil,
+            path: "sessions/session-1/steer"
+        )
+
         // Four images exceed the JSON parser limit even without base64 inflation.
         let imageBytes = (0..<4).map { Data(repeating: UInt8($0 + 1), count: 1024 * 1024) }
         let chat = makeChat(client, session: session)
