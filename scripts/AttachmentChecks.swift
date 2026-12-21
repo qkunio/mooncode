@@ -326,6 +326,51 @@ struct AttachmentChecks {
         precondition(!KapError.isCancellation(URLError(.timedOut)))
         precondition(!KapError.isCancellation(KapError.notConnected))
 
+        // prompts:steer 的新旧 PROMPT_NOT_FOUND 都进入同一个“已开始执行”成功竞态分支。
+        func steerErrorCode(_ body: String) throws -> Int {
+            do {
+                let _: JSONValue = try KapClient.decodeEnvelope(
+                    Data(body.utf8), status: 200, path: "sessions/test/prompts:steer"
+                )
+                preconditionFailure("A steer error envelope must not decode as success")
+            } catch let KapError.api(code, _) {
+                return code
+            }
+        }
+        let namedPromptRace = #"{"code":"PROMPT_NOT_FOUND","msg":"prompt already started","data":null,"request_id":"req-new"}"#
+        let legacyPromptRace = #"{"code":40402,"msg":"prompt already started","data":null,"request_id":"req-old"}"#
+        let namedPromptRaceCode = try steerErrorCode(namedPromptRace)
+        let legacyPromptRaceCode = try steerErrorCode(legacyPromptRace)
+        precondition(namedPromptRaceCode == KapErrorCode.promptNotFound)
+        precondition(legacyPromptRaceCode == KapErrorCode.promptNotFound)
+        // 非目标业务错误照常抛出，不能被当作竞态成功。
+        let nonTargetCode = try steerErrorCode(#"{"code":50000,"msg":"server failed","data":null}"#)
+        precondition(nonTargetCode == KapErrorCode.internalError)
+        // 未来新增的命名码也必须保留原始 code/msg，并按非目标业务错误抛出。
+        do {
+            let _: JSONValue = try KapClient.decodeEnvelope(
+                Data(#"{"code":"FUTURE_STEER_ERROR","msg":"future server failure","data":null}"#.utf8),
+                status: 200, path: "sessions/test/prompts:steer"
+            )
+            preconditionFailure("An unknown named business error must not decode as success")
+        } catch let KapError.namedAPI(code, message) {
+            precondition(code == "FUTURE_STEER_ERROR")
+            precondition(message == "future server failure")
+        }
+        // 旧路由回退所依赖的信封 40401 与 HTTP 404/405 分类保持不变。
+        let missingRouteCode = try steerErrorCode(#"{"code":40401,"msg":"route not found","data":null}"#)
+        precondition(missingRouteCode == KapErrorCode.notFound)
+        for status in [404, 405] {
+            do {
+                let _: JSONValue = try KapClient.decodeEnvelope(
+                    Data("route not found".utf8), status: status, path: "sessions/test/prompts:steer"
+                )
+                preconditionFailure("Missing steer route must not decode as success")
+            } catch let KapError.http(status: actual, body: _) {
+                precondition(actual == status)
+            }
+        }
+
         let mediaSource = AttachmentSource(.object(["kind": .string("session_media"), "fileId": .string("f_photo")]))
         precondition(mediaSource == .sessionMedia("f_photo"))
         let inline = try await realClient.attachmentData(.url(URL(string: "data:image/png;base64,AQID")!), sessionID: "test")

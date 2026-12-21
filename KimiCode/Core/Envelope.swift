@@ -16,7 +16,9 @@ struct Envelope<Payload: Decodable>: Decodable {
 
 /// 错误信封里 `data` 是 null，用它解码失败响应。
 struct ErrorEnvelope: Decodable {
+    /// 旧数字码；未映射的命名码以非零占位，原始字符串保留在 `namedCode`。
     let code: Int
+    let namedCode: String?
     let msg: String
     let requestID: String?
     let details: [Detail]?
@@ -29,6 +31,28 @@ struct ErrorEnvelope: Decodable {
     enum CodingKeys: String, CodingKey {
         case code, msg, details
         case requestID = "request_id"
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let legacyCode = try? container.decode(Int.self, forKey: .code) {
+            code = legacyCode
+            namedCode = nil
+        } else {
+            let name = try container.decode(String.self, forKey: .code)
+            namedCode = name
+            code = name == "PROMPT_NOT_FOUND" ? KapErrorCode.promptNotFound : -1
+        }
+        msg = try container.decode(String.self, forKey: .msg)
+        requestID = try container.decodeIfPresent(String.self, forKey: .requestID)
+        details = try container.decodeIfPresent([Detail].self, forKey: .details)
+    }
+
+    var kapError: KapError {
+        if let namedCode, namedCode != "PROMPT_NOT_FOUND" {
+            return .namedAPI(code: namedCode, message: msg)
+        }
+        return .api(code: code, message: msg)
     }
 }
 
@@ -44,6 +68,8 @@ enum KapErrorCode {
     /// 模型解析不到已配置的 provider（电脑上删了这个模型）。
     static let modelNotResolved = 40113
     static let notFound = 40401
+    /// 排队 prompt 已开始执行或已不存在；新版信封使用字符串 `PROMPT_NOT_FOUND`。
+    static let promptNotFound = 40402
     static let fileNotFound = 40409
     static let fileTooLarge = 41302
     static let filePathEscapesWorkspace = 41304
@@ -59,8 +85,10 @@ enum KapErrorCode {
 enum KapError: LocalizedError {
     /// HTTP 层失败（含 relay 的 401）。
     case http(status: Int, body: String)
-    /// 信封里的业务错误码。
+    /// 信封里的旧数字业务错误码。
     case api(code: Int, message: String)
+    /// 新版或未来新增的命名业务错误码，保留服务端原始字符串。
+    case namedAPI(code: String, message: String)
     case decoding(underlying: any Error, context: String)
     case notConnected
     case cancelled
@@ -90,6 +118,9 @@ enum KapError: LocalizedError {
                 if message.localizedCaseInsensitiveContains("not connected") { return "当前设备已离线。" }
                 return "\(message)（code \(code)）"
             }
+        case let .namedAPI(code, message):
+            if message.localizedCaseInsensitiveContains("not connected") { return "当前设备已离线。" }
+            return "\(message)（code \(code)）"
         case let .decoding(underlying, context):
             return "解析 \(context) 失败：\(underlying)"
         case .notConnected:
@@ -117,7 +148,7 @@ enum KapError: LocalizedError {
             status == 404
         case let .api(code, _):
             code == KapErrorCode.validationFailed
-        case .notConnected, .cancelled:
+        case .namedAPI, .notConnected, .cancelled:
             false
         }
     }

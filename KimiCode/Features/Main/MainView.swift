@@ -406,10 +406,14 @@ private struct SidebarPanGesture: UIGestureRecognizerRepresentable {
 extension EnvironmentValues {
     /// 仅在系统启用竖向控制区（iPhone Duo，iOS 27.1+）时为 true；普通 iPhone / iPad 及旧系统恒为 false。
     var hasDuoVerticalBar: Bool {
+        #if canImport(SwiftUI, _version: 8.1)
         if #available(iOS 27.1, *) {
             toolbarVerticalEdge != nil
         } else {
             false
         }
+        #else
+        false
+        #endif
     }
 }

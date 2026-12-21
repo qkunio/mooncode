@@ -707,10 +707,14 @@ private extension ToolbarContent {
     /// 无竖向栏的场景（Duo 内屏竖屏、普通 iPhone、iPad）保持系统默认行为。
     @ToolbarContentBuilder
     func duoHorizontalToolbarOnly(_ active: Bool) -> some ToolbarContent {
+        #if canImport(SwiftUI, _version: 8.1)
         if active, #available(iOS 27.1, *) {
             axisBehavior(.horizontalOnly)
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 }

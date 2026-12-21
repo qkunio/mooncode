@@ -82,3 +82,17 @@ curl -H "Authorization: Bearer $REFRESH_TOKEN" \
   结果，界面展示失败状态与错误信息；旧服务端及旧记录缺少 `outcome` 时仍按 `completed` 处理。
 - 回归覆盖 GET turns 完整信封、WS `turns`、`item.started` / `item.ended` / `item.updated`，以及成功、失败、
   缺省 `outcome` 和旧字符串错误。
+
+## 2.10.2 排队消息竞态错误兼容（2026-12-21）
+
+已对照 Kimi Code 2.10.2（`817e5b32`）的 KAP 契约：
+
+- `POST /sessions/{id}/prompts:steer` 在排队 prompt 恰好已开始执行时，错误信封的 `code` 从旧数字
+  `40402` 改为字符串 `PROMPT_NOT_FOUND`。`ErrorEnvelope` 同时接受两种形态，并把新命名码归一化为
+  `40402`，避免错误信封落入通用解码失败。
+- `KapClient.steerQueuedPrompts` 的批量与旧单条路由共用同一成功竞态语义：新旧 `PROMPT_NOT_FOUND` /
+  `40402` 都视为该消息已开始执行，不向 `ChatModel` 误报失败，也不触发队列项恢复。其他业务错误照常抛出；
+  未知命名码通过 `KapError.namedAPI` 保留原始 code / msg，不退化为解码失败。只有 HTTP 404 / 405 或信封
+  `40401` 仍触发旧单条路由回退。
+- 回归覆盖新命名响应、旧数字响应、数字及未知命名非目标错误，以及旧路由回退依赖的 `40401` 和
+  HTTP 404 / 405 分类。

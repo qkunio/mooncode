@@ -172,7 +172,7 @@ struct KapClient: Sendable {
         }
         if !data.isEmpty, let envelope = try? JSONDecoder().decode(ErrorEnvelope.self, from: data),
            envelope.code != KapErrorCode.ok {
-            throw KapError.api(code: envelope.code, message: envelope.msg)
+            throw envelope.kapError
         }
     }
 
@@ -346,7 +346,7 @@ struct KapClient: Sendable {
                 body: SteerBody(promptIDs: promptIDs)
             )
             return
-        } catch let KapError.api(code, _) where code == 40402 {
+        } catch let KapError.api(code, _) where code == KapErrorCode.promptNotFound {
             return
         } catch KapError.http(status: 404, body: _), KapError.http(status: 405, body: _) {
         } catch let KapError.api(code, _) where code == KapErrorCode.notFound {
@@ -359,7 +359,7 @@ struct KapClient: Sendable {
                     "sessions/\(sessionID)/prompts/\(promptID):steer",
                     body: Empty()
                 )
-            } catch let KapError.api(code, _) where code == 40402 {
+            } catch let KapError.api(code, _) where code == KapErrorCode.promptNotFound {
             }
         }
     }
@@ -643,7 +643,7 @@ struct KapClient: Sendable {
         } catch {
             if let error = try? JSONDecoder().decode(ErrorEnvelope.self, from: data),
                error.code != KapErrorCode.ok {
-                throw KapError.api(code: error.code, message: error.msg)
+                throw error.kapError
             }
             Self.logger.error("解码 \(path) 失败：\(error)")
             throw KapError.decoding(underlying: error, context: path)
