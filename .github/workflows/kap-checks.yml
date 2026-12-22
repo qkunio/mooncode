@@ -1,0 +1,26 @@
+name: KAP compatibility
+on:
+  push:
+    branches: [codex/kap-2102-queue]
+permissions:
+  contents: read
+concurrency:
+  group: kap-checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  swift:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - name: Protocol and chat regression checks
+        run: bash scripts/check-attachments.sh
+      - name: Build iOS simulator
+        if: ${{ !cancelled() }}
+        run: |
+          xcodebuild -quiet -project KimiCode.xcodeproj -scheme KimiCode \
+            -destination 'generic/platform=iOS Simulator' -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO build
