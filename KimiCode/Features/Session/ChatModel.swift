@@ -88,7 +88,8 @@ struct QueuedPrompt: Identifiable, Hashable, Sendable {
 ///   - 是否在跑：新版读全量 agent.status / agent.compacting；旧版用 transcript meta / turn，重试读 step.retry 或旧 phase
 ///   - 配置与用量：新版读全量 agent / context（2.5–2.6 为 usage）；旧版回退到 REST status 与 transcript meta
 ///   - 权限确认、提问：2.7+ 支持 `GET /interactions` + `interaction` 帧与统一回写；2.4–2.6 用 `interaction` 帧；旧版用 REST pending 列表与旧回写
-///   - 运行中支持 Pro 原生服务端排队（`PUT /prompts/{id}` + `GET /prompts` + `PUT /prompts/{id}:steer`）与插话（2.7+ 原生 `/steer`，旧版 `/prompts` + `/prompts:steer`）；停止走 2.7+ `:cancel`（旧版回退 `:abort`）
+///   - 2.10.1+ 使用 PUT 提交排队或插话，WS queue 同步全量队列；旧版回退到 POST 和 GET。
+///   - 队列立即发送仍走 POST /prompts:steer；停止走 2.7+ :cancel（旧版回退 :abort）。
 @MainActor
 @Observable
 final class ChatModel {
@@ -171,6 +172,7 @@ final class ChatModel {
         var skill: SkillInfo? = nil
         var skillArgs: String? = nil
         var wasSteer = false
+        var wasQueued = false
         /// 已上传的文件 ID、配置及提交 ID 随失败气泡保留，重试不重新组装请求。
         var retryBody: PromptBody?
         var attachmentCount: Int { attachments.count }
@@ -781,6 +783,8 @@ final class ChatModel {
         }
         let serverActive = agentState?.isWorking ?? transcript.isTurnActive
         optimisticPrompts.removeAll { prompt in
+            // 回执丢失后，服务端正文也可以通过调用方指定的 PUT ID 确认提交。
+            if let body = prompt.retryBody, known.contains(body.submissionID) { return true }
             guard !prompt.failed else { return false }
             if [prompt.promptID, prompt.userMessageID].compactMap({ $0 }).contains(where: known.contains) {
                 return true
@@ -963,13 +967,14 @@ final class ChatModel {
         let rawTrimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawAttachments = attachments
         let skill = selectedSkill
-        guard let prepared = makeOptimisticPrompt(
+        guard var prepared = makeOptimisticPrompt(
             text: text,
             attachments: rawAttachments,
             skill: skill,
             wasSteer: false
         ) else { return }
 
+        prepared.wasQueued = true
         let pendingID = prepared.id.uuidString
         let attachmentNames = rawAttachments.compactMap { attachment -> String? in
             switch attachment {
@@ -1008,11 +1013,13 @@ final class ChatModel {
                 skills: skillRefs
             )
             body.submissionID = pendingID
+            prepared.retryBody = body
             let accepted: PromptAccepted
             do {
                 accepted = try await client.sendPrompt(body, to: sessionID)
             } catch let KapError.api(code, _) where code == KapErrorCode.validationFailed && skillRefs != nil {
                 body.skills = nil
+                prepared.retryBody = body
                 accepted = try await client.sendPrompt(body, to: sessionID)
             }
 
@@ -1051,6 +1058,7 @@ final class ChatModel {
                 // 请求到达服务端时上一轮恰好结束，服务端已直接开始执行。
                 syncQueuedPrompts()
                 var launched = prepared
+                launched.retryBody = nil
                 launched.promptID = accepted.promptID
                 launched.userMessageID = accepted.userMessageID
                 if accepted.promptID == nil && accepted.userMessageID == nil {
@@ -1069,7 +1077,11 @@ final class ChatModel {
             guard pendingQueuedPrompts.contains(where: { $0.id == pendingID }) else { return }
             pendingQueuedPrompts.removeAll { $0.id == pendingID }
             syncQueuedPrompts()
-            presentError(error)
+            guard !Task.isCancelled, !KapError.isCancellation(error) else { return }
+            prepared.failed = true
+            optimisticPrompts.append(prepared)
+            reconcileOptimisticPrompts()
+            if optimisticPrompts.contains(where: { $0.id == prepared.id }) { presentError(error) }
         }
     }
 
@@ -1306,8 +1318,8 @@ final class ChatModel {
         if let index = optimisticPrompts.firstIndex(where: { $0.id == prompt.id }) {
             optimisticPrompts[index].retryBody = body
         }
-        guard prompt.wasSteer else { return try await client.sendPrompt(body, to: sessionID) }
         do {
+            if !prompt.wasSteer { return try await client.sendPrompt(body, to: sessionID) }
             return try await client.steerPrompt(body, to: sessionID)
         } catch let KapError.api(code, _) where code == KapErrorCode.validationFailed && body.skills != nil {
             var fallback = body
@@ -1343,7 +1355,7 @@ final class ChatModel {
                     config: config.patch, skills: refs
                 )
                 body.submissionID = optimistic.id.uuidString
-                if mode == .normal, let skill = optimistic.skill {
+                if mode == .normal, !optimistic.wasQueued, let skill = optimistic.skill {
                     let parts = uploaded.images.map(PromptBody.Part.image) + uploaded.files.map(PromptBody.Part.file)
                     do {
                         _ = try await client.activateSkill(skill.name, in: sessionID, args: optimistic.skillArgs, attachments: parts)
@@ -1374,9 +1386,10 @@ final class ChatModel {
             rebuild()
             scheduleOfflineReload()
         } catch {
-            presentError(error)
+            // WS 已确认或撤销时，迟到的传输错误不再覆盖队列状态。
             if let index = optimisticPrompts.firstIndex(where: { $0.id == optimistic.id }) {
                 optimisticPrompts[index].failed = true
+                presentError(error)
             }
         }
     }
@@ -1387,7 +1400,7 @@ final class ChatModel {
     }
 
     func retry(_ prompt: OptimisticPrompt) async {
-        guard !isWorking || prompt.wasSteer,
+        guard !isWorking || prompt.wasSteer || prompt.wasQueued,
               let index = optimisticPrompts.firstIndex(where: { $0.id == prompt.id && $0.failed }) else { return }
         optimisticPrompts[index].failed = false
         await submit(optimisticPrompts[index], mode: prompt.wasSteer ? .steer : .normal)

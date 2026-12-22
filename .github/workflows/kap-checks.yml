@@ -1,7 +1,8 @@
 name: KAP compatibility
 on:
+  workflow_dispatch:
   push:
-    branches: [codex/kap-2102-queue]
+    branches: ['codex/kap-*']
 permissions:
   contents: read
 concurrency:

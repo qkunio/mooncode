@@ -389,7 +389,7 @@ struct KapClient: Sendable {
         }
     }
 
-    /// 运行中插话：优先调用 KAP 1.0（2.7+）原生 `POST /sessions/{id}/steer`；
+    /// 运行中插话：优先 PUT delivery=steer，再尝试 2.7+ 原生 `POST /sessions/{id}/steer`；
     /// 旧版（2.0–2.6）无该路由时回退官方两步法：`POST /sessions/{id}/prompts` 拿到 `prompt_id` 后调用 `steerQueuedPrompts`。
     func steerPrompt(_ body: PromptBody, to sessionID: String) async throws -> PromptAccepted {
         if let receipt = try await putPrompt(body, in: sessionID, delivery: .steer) { return receipt }

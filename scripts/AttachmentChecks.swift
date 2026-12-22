@@ -43,6 +43,16 @@ private actor AttachmentCheckClient: KapServicing {
         return accepted
     }
 
+    var beforeQueueResponse: (@Sendable () async -> Void)?
+    func queueUpdateBeforeResponse(_ callback: @escaping @Sendable () async -> Void) {
+        beforeQueueResponse = callback
+    }
+    func listPrompts(in sessionID: String) async throws -> PromptListResponse {
+        let response = try await base.listPrompts(in: sessionID)
+        if let callback = beforeQueueResponse { beforeQueueResponse = nil; await callback() }
+        return response
+    }
+
     func workspaces() async throws -> [Workspace] { try await base.workspaces() }
     func addWorkspace(root: String) async throws -> Workspace { try await base.addWorkspace(root: root) }
     func browseFs(_ path: String) async throws -> FsBrowse { try await base.browseFs(path) }
@@ -189,6 +199,16 @@ struct AttachmentChecks {
         } catch let error as KapError {
             precondition(error.localizedDescription.contains("1 MiB"))
         }
+        var probe = PromptBody(content: [.text("x")], model: nil, thinking: nil, permissionMode: nil)
+        probe.delivery = .queue
+        let sample = try JSONEncoder().encode(probe)
+        precondition(!String(decoding: sample, as: UTF8.self).contains("submissionID"))
+        let overhead = sample.count - 1
+        let exact = String(repeating: "x", count: KapClient.promptBodyLimit - overhead)
+        var atLimit = PromptBody(content: [.text(exact)], model: nil, thinking: nil, permissionMode: nil)
+        atLimit.submissionID = "p"
+        let atLimitReceipt = try await kap.sendPrompt(atLimit, to: "turn")
+        precondition(atLimitReceipt.turnID == "t")
         let large = String(repeating: "中", count: KapClient.promptBodyLimit / 3 + 1)
         do {
             _ = try await kap.sendPrompt(.make(text: large, images: [], files: [], config: config.patch), to: "oversize")
@@ -205,7 +225,11 @@ struct AttachmentChecks {
         let first = try snapshot(#"{"inputs":[{"prompt_id":"a","skills":[{"name":"summarize"}]},{"prompt_id":"b","content":[{"type":"text","text":"hello"}]}]}"#)
         queueChat.applyQueue(first, sessionID: "other")
         precondition(queueChat.queuedPrompts.isEmpty)
-        queueChat.applyQueue(first, sessionID: session.id)
+        await client.queueUpdateBeforeResponse {
+            await queueChat.applyQueue(first, sessionID: session.id)
+        }
+        await queueChat.refreshQueue()
+        precondition(!queueChat.isRefreshingQueue)
         precondition(queueChat.queuedPrompts.map(\.id) == ["a", "b"])
         precondition(queueChat.queuedPrompts.first?.skillName == "summarize")
         let changed = try snapshot(#"{"inputs":[{"prompt_id":"b"},{"prompt_id":"c"}],"canceled_prompt_ids":["a"]}"#)
@@ -213,6 +237,27 @@ struct AttachmentChecks {
         precondition(queueChat.queuedPrompts.map(\.id) == ["b", "c"])
         queueChat.applyQueue(try snapshot(#"{"inputs":[]}"#), sessionID: session.id)
         precondition(queueChat.queuedPrompts.isEmpty)
+
+        // An in-flight queue submission can be acknowledged and withdrawn before HTTP returns.
+        let raceBackend = AttachmentCheckClient()
+        let queueSession = try await raceBackend.createSession(in: workspace, agentConfig: config.patch)
+        let busy = makeChat(raceBackend, session: queueSession)
+        defer { busy.stop() }
+        await busy.send("start")
+        await raceBackend.echoBeforeResponse {
+            let id = await raceBackend.prompts.last!.submissionID
+            await busy.applyQueue(PromptQueueFrame(inputs: [ServerPromptItem(promptID: id)], canceledPromptIDs: nil), sessionID: queueSession.id)
+            await busy.applyQueue(PromptQueueFrame(inputs: [], canceledPromptIDs: [id]), sessionID: queueSession.id)
+        }
+        await busy.enqueue("withdrawn")
+        precondition(busy.queuedPrompts.isEmpty)
+        await raceBackend.failPromptOnce()
+        await busy.enqueue("retry queued")
+        let failedQueue = busy.optimisticPrompts.first { $0.failed && $0.wasQueued }!
+        await busy.retry(failedQueue)
+        let queuedAttempts = await raceBackend.prompts.suffix(2)
+        precondition(queuedAttempts.count == 2 && queuedAttempts.first?.submissionID == queuedAttempts.last?.submissionID)
+        precondition(!busy.optimisticPrompts.contains { $0.id == failedQueue.id && $0.failed })
 
         // Four images exceed the JSON parser limit even without base64 inflation.
         let imageBytes = (0..<4).map { Data(repeating: UInt8($0 + 1), count: 1024 * 1024) }
@@ -432,6 +477,7 @@ struct AttachmentChecks {
             _ = try await realClient.attachmentData(.url(URL(string: "file:///tmp/not-an-image")!), sessionID: "test")
             preconditionFailure("Local file URL must not be loaded from a transcript")
         } catch {}
+        print("PASS: PUT receipts, fallback, queue snapshots, cancellation, retries, 8 MiB and 41307")
         print("PASS: image uploads, bounded JSON, retry preservation, image-only receipt reconciliation, repeated text, echo-before-response, preview sources, unique attachment identities, upstream file mentions and Markdown file links")
     }
 }
