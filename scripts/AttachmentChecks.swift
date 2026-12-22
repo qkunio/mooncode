@@ -106,6 +106,47 @@ private actor AttachmentCheckClient: KapServicing {
     }
 }
 
+/// 每种 session 路径对应一个固定响应，不使用全局可变状态，也不访问真实服务器。
+private final class PromptProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        let path = url.path
+        let put = request.httpMethod == "PUT"
+        var status = 200
+        var json = #"{"code":0,"msg":"ok","data":{"prompt_id":"p","status":"running","accepted_as":"turn","turn_id":"t"}}"#
+        if path.contains("/old/") || path.contains("/old-steer/") {
+            if put {
+                status = path.contains("/old/") ? 404 : 405
+            } else {
+                precondition(request.httpMethod == "POST")
+                precondition(path.hasSuffix("/old/prompts") || path.hasSuffix("/old-steer/steer"))
+                json = #"{"code":0,"msg":"ok","data":{"prompt_id":"legacy","status":"queued"}}"#
+            }
+        } else {
+            precondition(put && path.hasSuffix("/prompts/p"))
+            if path.contains("/conflict/") {
+                json = #"{"code":40927,"msg":"conflict","data":null}"#
+            } else if path.contains("/limit/") {
+                json = #"{"code":41307,"msg":"too large","data":null,"details":{"limit_bytes":1048576}}"#
+            } else if path.contains("/queue/") {
+                json = #"{"code":0,"msg":"ok","data":{"prompt_id":"p","accepted_as":"queue"}}"#
+            } else if path.contains("/timeout/") {
+                client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+                return
+            } else {
+                precondition(path.contains("/turn/"))
+            }
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 @main
 struct AttachmentChecks {
     @MainActor
@@ -120,6 +161,58 @@ struct AttachmentChecks {
                       endpoint: endpoint, tokenProvider: { nil }, liveUpdates: false,
                       onSessionCreated: { _ in }, onConfigChanged: { _ in })
         }
+
+        let network = URLSessionConfiguration.ephemeral
+        network.protocolClasses = [PromptProtocol.self]
+        let transport = URLSession(configuration: network)
+        defer { transport.invalidateAndCancel() }
+        let kap = KapClient(endpoint: endpoint, tokenProvider: { nil }, session: transport)
+        var request = PromptBody.make(text: "check", images: [], files: [], config: config.patch)
+        request.submissionID = "p"
+        let turn = try await kap.sendPrompt(request, to: "turn")
+        let queued = try await kap.sendPrompt(request, to: "queue")
+        let legacy = try await kap.sendPrompt(request, to: "old")
+        let legacySteer = try await kap.steerPrompt(request, to: "old-steer")
+        precondition(turn.turnID == "t" && !turn.isQueued && queued.isQueued)
+        precondition(legacy.isQueued && legacySteer.promptID == "legacy")
+        do {
+            _ = try await kap.sendPrompt(request, to: "conflict")
+            preconditionFailure("Conflicting PUT must not fall back")
+        } catch KapError.api(code: 40927, message: _) {}
+        do {
+            _ = try await kap.sendPrompt(request, to: "timeout")
+            preconditionFailure("Ambiguous PUT must not fall back")
+        } catch let error as URLError where error.code == .timedOut {}
+        do {
+            _ = try await kap.sendPrompt(request, to: "limit")
+            preconditionFailure("Expected server limit")
+        } catch let error as KapError {
+            precondition(error.localizedDescription.contains("1 MiB"))
+        }
+        let large = String(repeating: "中", count: KapClient.promptBodyLimit / 3 + 1)
+        do {
+            _ = try await kap.sendPrompt(.make(text: large, images: [], files: [], config: config.patch), to: "oversize")
+            preconditionFailure("Expected local byte limit")
+        } catch let error as KapError {
+            precondition(error.localizedDescription.contains("8 MiB"))
+        }
+
+        let queueChat = makeChat(client, session: session)
+        defer { queueChat.stop() }
+        func snapshot(_ json: String) throws -> PromptQueueFrame {
+            try JSONDecoder().decode(PromptQueueFrame.self, from: Data(json.utf8))
+        }
+        let first = try snapshot(#"{"inputs":[{"prompt_id":"a","skills":[{"name":"summarize"}]},{"prompt_id":"b","content":[{"type":"text","text":"hello"}]}]}"#)
+        queueChat.applyQueue(first, sessionID: "other")
+        precondition(queueChat.queuedPrompts.isEmpty)
+        queueChat.applyQueue(first, sessionID: session.id)
+        precondition(queueChat.queuedPrompts.map(\.id) == ["a", "b"])
+        precondition(queueChat.queuedPrompts.first?.skillName == "summarize")
+        let changed = try snapshot(#"{"inputs":[{"prompt_id":"b"},{"prompt_id":"c"}],"canceled_prompt_ids":["a"]}"#)
+        queueChat.applyQueue(changed, sessionID: session.id)
+        precondition(queueChat.queuedPrompts.map(\.id) == ["b", "c"])
+        queueChat.applyQueue(try snapshot(#"{"inputs":[]}"#), sessionID: session.id)
+        precondition(queueChat.queuedPrompts.isEmpty)
 
         // Four images exceed the JSON parser limit even without base64 inflation.
         let imageBytes = (0..<4).map { Data(repeating: UInt8($0 + 1), count: 1024 * 1024) }
@@ -165,8 +258,13 @@ struct AttachmentChecks {
         await retryChat.retry(failed)
         let retryUploads = await retryClient.uploads
         let retryPrompts = await retryClient.prompts
-        precondition(retryUploads.count == 2 && retryUploads.allSatisfy { $0.data == imageBytes[0] })
+        precondition(retryUploads.count == 1 && retryUploads.allSatisfy { $0.data == imageBytes[0] })
         precondition(retryPrompts.count == 2)
+        precondition(retryPrompts[0].submissionID == retryPrompts[1].submissionID)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let attempts = try retryPrompts.map { try encoder.encode($0) }
+        precondition(attempts[0] == attempts[1])
         precondition(retryChat.attachments.map(\.id) == [nextDraft.id])
         precondition(retryChat.optimisticPrompts.count == 1 && !retryChat.optimisticPrompts[0].failed)
 
@@ -258,7 +356,7 @@ struct AttachmentChecks {
         await mentionChat.retry(failedMention)
         let mentionUploads = await mentionClient.uploads
         let mentionPrompts = await mentionClient.prompts
-        precondition(mentionUploads.count == 2 && mentionUploads.allSatisfy { $0.mediaType == "image/jpeg" })
+        precondition(mentionUploads.count == 1 && mentionUploads.allSatisfy { $0.mediaType == "image/jpeg" })
         precondition(mentionPrompts.count == 2)
         precondition(mentionPrompts[0].content.count == 2 && mentionPrompts[1].content.count == 2)
         precondition(mentionChat.attachments.map(\.id) == [nextDraft.id])

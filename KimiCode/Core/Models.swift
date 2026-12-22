@@ -487,6 +487,10 @@ struct ApprovalResolveResult: Decodable, Sendable {
 // MARK: - 发任务
 
 struct PromptBody: Encodable, Sendable {
+    /// 仅用于 PUT 路径；同一次提交的重试必须复用 ID、附件引用和配置。
+    var submissionID = UUID().uuidString
+    enum Delivery: String, Encodable, Sendable { case queue, steer }
+    var delivery: Delivery? = nil
     let content: [Part]
     /// 与网页端 `submitPrompt` 一致：每条消息都带上当前的模型 / 思考强度 / 权限模式。
     var model: String?
@@ -501,7 +505,7 @@ struct PromptBody: Encodable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case content, model, thinking, skills
+        case content, model, thinking, skills, delivery
         case permissionMode = "permission_mode"
     }
 
@@ -564,12 +568,18 @@ struct PromptBody: Encodable, Sendable {
 }
 
 struct PromptAccepted: Decodable, Sendable {
+    let acceptedAs: String?
+    let turnID: String?
+    var isQueued: Bool { acceptedAs.map { $0 == "queue" } ?? (status == "queued") }
+
     let promptID: String?
     let userMessageID: String?
     let status: String?
 
     enum CodingKeys: String, CodingKey {
         case status
+        case acceptedAs = "accepted_as"
+        case turnID = "turn_id"
         case promptID = "prompt_id"
         case userMessageID = "user_message_id"
     }
@@ -606,6 +616,8 @@ struct ServerPromptItem: Decodable, Identifiable, Sendable {
     let createdAt: FlexibleDate?
 
     var id: String { promptID }
+    private struct Skill: Decodable { let name: String }
+    private(set) var skillName: String? = nil
 
     struct ContentPart: Decodable, Sendable {
         let type: String
@@ -631,7 +643,7 @@ struct ServerPromptItem: Decodable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case status, content
+        case status, content, skills
         case promptID = "prompt_id"
         case userMessageID = "user_message_id"
         case createdAt = "created_at"
@@ -654,6 +666,7 @@ struct ServerPromptItem: Decodable, Identifiable, Sendable {
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        skillName = (try? c.decode([Skill].self, forKey: .skills))?.first?.name
         let rawPromptID = (try? c.decodeIfPresent(String.self, forKey: .promptID)) ?? ""
         let rawUserMessageID = try? c.decodeIfPresent(String.self, forKey: .userMessageID)
         let resolvedID = !rawPromptID.isEmpty ? rawPromptID : (rawUserMessageID ?? "")
