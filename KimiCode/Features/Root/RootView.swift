@@ -70,10 +70,14 @@ struct RootView: View {
 private extension View {
     @ViewBuilder
     func duoVerticalToolbarEnabled(_ enabled: Bool) -> some View {
+        #if canImport(SwiftUI, _version: 8.1)
         if #available(iOS 27.1, *) {
             toolbarVerticalBehavior(enabled ? .automatic : .disabled)
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 }

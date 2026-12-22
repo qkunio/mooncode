@@ -371,7 +371,7 @@ struct KapClient: Sendable {
                 body: SteerBody(promptIDs: promptIDs)
             )
             return
-        } catch let KapError.api(code, _) where code == 40402 {
+        } catch let KapError.api(code, _) where code == KapErrorCode.promptNotFound {
             return
         } catch KapError.http(status: 404, body: _), KapError.http(status: 405, body: _) {
         } catch let KapError.api(code, _) where code == KapErrorCode.notFound {
@@ -384,7 +384,7 @@ struct KapClient: Sendable {
                     "sessions/\(sessionID)/prompts/\(promptID):steer",
                     body: Empty()
                 )
-            } catch let KapError.api(code, _) where code == 40402 {
+            } catch let KapError.api(code, _) where code == KapErrorCode.promptNotFound {
             }
         }
     }
