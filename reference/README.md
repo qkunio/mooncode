@@ -82,3 +82,17 @@ curl -H "Authorization: Bearer $REFRESH_TOKEN" \
   结果，界面展示失败状态与错误信息；旧服务端及旧记录缺少 `outcome` 时仍按 `completed` 处理。
 - 回归覆盖 GET turns 完整信封、WS `turns`、`item.started` / `item.ended` / `item.updated`，以及成功、失败、
   缺省 `outcome` 和旧字符串错误。
+
+## 2.10.1–2.10.2 消息提交与队列（2026-12-22）
+
+对照 [KAP 文档](https://github.com/MoonshotAI/kimi-code/blob/817e5b32/packages/kap-server/docs/kap.md)
+和 [协议快照](https://github.com/MoonshotAI/kimi-code/blob/817e5b32/packages/kap-server/schema/contract.txt)。
+
+- 普通发送和排队使用 `PUT /sessions/{session_id}/prompts/{prompt_id}`，插话带 `delivery: "steer"`。
+  同一条失败消息在当前会话内重试时复用 ID、配置和上传引用。服务端回执优先读取 `accepted_as`。
+  仅 HTTP 404/405 回退旧 POST，业务错误、超时及解码失败均不触发降级。旧 POST 无幂等保证。
+- 主智能体 `queue.inputs` 按顺序替换等待列表，`canceled_prompt_ids` 撤销对应本地项。
+  初次加载、重连和异常帧仍可通过 GET 同步。旧接口的数字错误码 40402 处理保持不变。
+- 发送、直接插话和技能激活按编码后的 JSON 请求体计算 8 MiB 上限。
+  41307 优先展示 `details.limit_bytes`。文件走独立上传，沿用原有大小限制。
+- 本地验证运行 `bash scripts/check-attachments.sh`。模拟接口只使用测试数据，无需登录。

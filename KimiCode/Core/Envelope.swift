@@ -19,11 +19,16 @@ struct ErrorEnvelope: Decodable {
     let code: Int
     let msg: String
     let requestID: String?
-    let details: [Detail]?
+    // 校验错误为数组，41307 为 {limit_bytes}，其余按协议允许任意 JSON。
+    let details: JSONValue?
 
-    struct Detail: Decodable {
-        let path: String
-        let message: String
+    var apiError: KapError {
+        if code == KapErrorCode.requestBodyTooLarge,
+           case let .number(value)? = details?["limit_bytes"],
+           let bytes = Int(exactly: value), bytes > 0 {
+            return .bodyTooLarge(limit: bytes)
+        }
+        return .api(code: code, message: msg)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -45,6 +50,7 @@ enum KapErrorCode {
     static let modelNotResolved = 40113
     static let notFound = 40401
     static let fileNotFound = 40409
+    static let requestBodyTooLarge = 41307
     static let fileTooLarge = 41302
     static let filePathEscapesWorkspace = 41304
     static let approvalNotFound = 40404
@@ -65,17 +71,26 @@ enum KapError: LocalizedError {
     case notConnected
     case cancelled
 
+    static func bodyTooLarge(limit: Int) -> Self {
+        let unit = 1024 * 1024
+        let size = limit % unit == 0 ? "\(limit / unit) MiB" : "\(limit) 字节"
+        return .api(code: KapErrorCode.requestBodyTooLarge, message: "当前请求上限为 \(size)。")
+    }
+
     var errorDescription: String? {
         switch self {
         case let .http(status, body):
             if body.localizedCaseInsensitiveContains("not connected") { return "当前设备已离线。" }
             if status == 401 { return "鉴权失败（401）。登录可能已过期，请重新登录。" }
+            if status == 413 { return "请求内容过大，请缩短消息或分批发送。" }
             if status == 404 { return "请求的资源或接口不存在（404）。请检查设备连接及 Kimi Code 版本兼容性。" }
             if status == 502 { return "隧道无法连到那台电脑（502）。确认它醒着且 `kimi rc` 还在跑。" }
             return "HTTP \(status)\(body.isEmpty ? "" : "：\(body.prefix(200))")"
         case let .api(code, message):
             // 这三个都是电脑那边的模型配置问题，不是手机登录过期：别引导重新登录。
             switch code {
+            case KapErrorCode.requestBodyTooLarge:
+                return "请求内容过大，请缩短消息或分批发送。\(message)"
             case KapErrorCode.modelCredentialMissing:
                 return "电脑上这个模型还没配置凭证（API Key 或登录）。请在电脑上配好，或换一个模型。\n\(message)"
             case KapErrorCode.modelCredentialRejected:

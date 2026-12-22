@@ -12,12 +12,20 @@ struct KapClient: Sendable {
 
     private static let logger = Logger(subsystem: "com.qinkun.kimicode", category: "rest")
 
-    private let session: URLSession = {
+    private let session: URLSession
+
+    init(endpoint: Endpoint, tokenProvider: @escaping @Sendable () async -> String?, session: URLSession? = nil) {
+        self.endpoint = endpoint
+        self.tokenProvider = tokenProvider
+        if let session {
+            self.session = session
+            return
+        }
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 30
         configuration.waitsForConnectivity = true
-        return URLSession(configuration: configuration)
-    }()
+        self.session = URLSession(configuration: configuration)
+    }
 
     // MARK: 元信息
 
@@ -172,7 +180,7 @@ struct KapClient: Sendable {
         }
         if !data.isEmpty, let envelope = try? JSONDecoder().decode(ErrorEnvelope.self, from: data),
            envelope.code != KapErrorCode.ok {
-            throw KapError.api(code: envelope.code, message: envelope.msg)
+            throw envelope.apiError
         }
     }
 
@@ -321,9 +329,26 @@ struct KapClient: Sendable {
 
     // MARK: 发任务 / 打断 / 队列
 
-    /// 发任务（运行中发送时服务端自动排队并返回 `status == "queued"`）。
+    static let promptBodyLimit = 8 * 1024 * 1024
+
+    /// 仅明确缺少 PUT 路由时降级。超时、解码失败和业务错误都不能重发 POST。
+    private func putPrompt(_ body: PromptBody, in sessionID: String, delivery: PromptBody.Delivery) async throws -> PromptAccepted? {
+        var request = body
+        request.delivery = delivery
+        do {
+            let receipt: PromptAccepted = try await send(
+                method: "PUT", path: "sessions/\(sessionID)/prompts/\(body.submissionID)",
+                query: [:], body: request
+            )
+            return receipt
+        } catch KapError.http(status: 404, body: _), KapError.http(status: 405, body: _) {
+            return nil
+        }
+    }
+
     func sendPrompt(_ body: PromptBody, to sessionID: String) async throws -> PromptAccepted {
-        try await post("sessions/\(sessionID)/prompts", body: body)
+        if let receipt = try await putPrompt(body, in: sessionID, delivery: .queue) { return receipt }
+        return try await post("sessions/\(sessionID)/prompts", body: body)
     }
 
     /// 查询服务端当前执行中与排队中的 prompt（`GET /sessions/{id}/prompts`）。
@@ -364,17 +389,18 @@ struct KapClient: Sendable {
         }
     }
 
-    /// 运行中插话：优先调用 KAP 1.0（2.7+）原生 `POST /sessions/{id}/steer`；
+    /// 运行中插话：优先 PUT delivery=steer，再尝试 2.7+ 原生 `POST /sessions/{id}/steer`；
     /// 旧版（2.0–2.6）无该路由时回退官方两步法：`POST /sessions/{id}/prompts` 拿到 `prompt_id` 后调用 `steerQueuedPrompts`。
     func steerPrompt(_ body: PromptBody, to sessionID: String) async throws -> PromptAccepted {
+        if let receipt = try await putPrompt(body, in: sessionID, delivery: .steer) { return receipt }
         do {
             return try await post("sessions/\(sessionID)/steer", body: body)
         } catch KapError.http(status: 404, body: _), KapError.http(status: 405, body: _) {
         } catch let KapError.api(code, _) where code == KapErrorCode.notFound {
         }
 
-        let accepted = try await sendPrompt(body, to: sessionID)
-        if accepted.status == "queued", let promptID = accepted.promptID, !promptID.isEmpty {
+        let accepted: PromptAccepted = try await post("sessions/\(sessionID)/prompts", body: body)
+        if accepted.isQueued, let promptID = accepted.promptID, !promptID.isEmpty {
             do {
                 try await steerQueuedPrompts([promptID], in: sessionID)
             } catch KapError.http(status: 404, body: _), KapError.http(status: 405, body: _) {
@@ -624,7 +650,11 @@ struct KapClient: Sendable {
         }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(body)
+            let encoded = try JSONEncoder().encode(body)
+            if (body is PromptBody || body is SkillActivationBody), encoded.count > Self.promptBodyLimit {
+                throw KapError.bodyTooLarge(limit: Self.promptBodyLimit)
+            }
+            request.httpBody = encoded
         }
 
         let (data, response) = try await session.data(for: request)
@@ -643,13 +673,17 @@ struct KapClient: Sendable {
         } catch {
             if let error = try? JSONDecoder().decode(ErrorEnvelope.self, from: data),
                error.code != KapErrorCode.ok {
-                throw KapError.api(code: error.code, message: error.msg)
+                throw error.apiError
             }
             Self.logger.error("解码 \(path) 失败：\(error)")
             throw KapError.decoding(underlying: error, context: path)
         }
 
         guard envelope.code == KapErrorCode.ok else {
+            if envelope.code == KapErrorCode.requestBodyTooLarge,
+               let error = try? JSONDecoder().decode(ErrorEnvelope.self, from: data) {
+                throw error.apiError
+            }
             throw KapError.api(code: envelope.code, message: envelope.msg)
         }
         guard let payload = envelope.data else {

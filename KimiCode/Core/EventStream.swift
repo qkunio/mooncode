@@ -33,6 +33,17 @@ struct SessionEventFrame: Decodable, Sendable {
     }
 }
 
+/// 每帧都是主智能体的完整等待队列。离队可能表示开始执行，只有显式取消才能撤销本地消息。
+struct PromptQueueFrame: Decodable, Sendable {
+    let inputs: [ServerPromptItem]
+    let canceledPromptIDs: Set<String>?
+
+    enum CodingKeys: String, CodingKey {
+        case inputs
+        case canceledPromptIDs = "canceled_prompt_ids"
+    }
+}
+
 /// WS 连接对外发出的信号。
 enum StreamSignal: Sendable {
     case connected(heartbeatMS: Int?)
@@ -45,6 +56,7 @@ enum StreamSignal: Sendable {
     case transcript(sessionID: String, TranscriptWireEvent)
     /// 2.6+ 的 turns / items 正文帧。
     case conversation(sessionID: String, ConversationWireEvent)
+    case queue(sessionID: String, PromptQueueFrame?)
     case agentState(sessionID: String, SessionAgentState)
     case agentUsage(sessionID: String, SessionContextUsage)
     case interaction(InteractionFrame)
@@ -442,6 +454,13 @@ actor EventStream {
                 logger.error("conversation 帧解析失败：\(error.localizedDescription)")
                 continuation?.yield(.resyncRequired([sessionID]))
             }
+            return
+
+        case "queue":
+            guard header.agentID == "main", let sessionID = header.sessionID else { return }
+            // 畸形快照不能清空当前列表，由 ChatModel 回退到 REST。
+            let frame = try? decoder.decode(PromptQueueFrame.self, from: data)
+            continuation?.yield(.queue(sessionID: sessionID, frame))
             return
 
         case "agent":
