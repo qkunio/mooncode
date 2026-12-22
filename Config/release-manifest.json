@@ -1,6 +1,6 @@
 {
-  "enabled": false,
-  "version": "",
+  "enabled": true,
+  "version": "1.13",
   "submit_for_review": true,
-  "release_notes": ""
+  "release_notes": "1. 适配 Kimi Code 2.10.1 和 2.10.2，保留旧版本兼容性。\n2. 优化弱网下的消息重试，减少重复发送和附件重复上传。\n3. 实时同步电脑端的排队消息和撤销操作，修复队列状态更新不及时的问题。\n4. 优化长消息发送，超出请求大小限制时显示更清晰的提示。"
 }
