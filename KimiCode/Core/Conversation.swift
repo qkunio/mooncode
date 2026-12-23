@@ -282,6 +282,8 @@ struct ConversationTurn: Decodable, Sendable {
     var error: ConversationError?
     var retry: ConversationRetry?
     var turnNumber: Int?
+    /// 2.11+ 在 turn 顶层携带关联的 prompt ID（如 Hook 拦截产生的无 items 失败轮次）。
+    var promptIDs: [String]?
     var startedAt: String
     var endedAt: String?
     var durationMs: Double?
@@ -293,6 +295,7 @@ struct ConversationTurn: Decodable, Sendable {
         case turnID = "turn_id"
         case endReason = "end_reason"
         case turnNumber = "turn_number"
+        case promptIDs = "prompt_ids"
         case startedAt = "started_at"
         case endedAt = "ended_at"
         case durationMs = "duration_ms"
@@ -534,6 +537,9 @@ struct ConversationState: Sendable {
         if let index = turns.lastIndex(where: { $0.turnID == header.turnID }) {
             var next = header
             next.items = turns[index].items
+            if next.promptIDs == nil {
+                next.promptIDs = turns[index].promptIDs
+            }
             turns[index] = next
             return
         }
@@ -702,16 +708,17 @@ struct ConversationState: Sendable {
         turn.state = transcriptState(status: source.status, outcome: source.outcome)
         turn.origin = opener?.origin
         turn.prompt = opener.map(userText)
-        turn.triggerPromptId = opener?.promptIDs?.first
+        turn.triggerPromptId = opener?.promptIDs?.first ?? source.promptIDs?.first
         turn.startedAt = source.startedAt
         turn.endedAt = source.endedAt
         turn.durationMs = source.durationMs
         turn.error = source.error?.message
         turn.endReason = source.endReason
         turn.steps = steps
+        var recordedPromptIDs = Set(prompts.map(\.promptId))
         if let opener {
             turn.attachmentIds = attachmentIDs(for: opener)
-            for promptID in opener.promptIDs ?? [] {
+            for promptID in opener.promptIDs ?? [] where recordedPromptIDs.insert(promptID).inserted {
                 prompts.append(TranscriptPrompt(
                     promptId: promptID,
                     userMessageId: opener.itemID,
@@ -720,6 +727,15 @@ struct ConversationState: Sendable {
                     createdAt: opener.createdAt
                 ))
             }
+        }
+        for promptID in source.promptIDs ?? [] where recordedPromptIDs.insert(promptID).inserted {
+            prompts.append(TranscriptPrompt(
+                promptId: promptID,
+                userMessageId: opener?.itemID,
+                status: source.endReason == "blocked" ? "blocked" : turn.state,
+                content: opener.map { .string($0.text ?? "") },
+                createdAt: source.startedAt
+            ))
         }
         return ([.turn(turn)] + markers, attachments, prompts)
     }

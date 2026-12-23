@@ -60,7 +60,11 @@ struct ProviderSettingsSheet: View {
                 Task { await delete(provider) }
             }
         } message: { provider in
-            Text("确认删除 \(provider.title) 及其 \(provider.models.count) 个模型？")
+            if provider.isRegistryManaged {
+                Text("确认删除 \(provider.title)？删除后会将其从该 Registry 中排除。")
+            } else {
+                Text("确认删除 \(provider.title) 及其 \(provider.models.count) 个模型？")
+            }
         }
         .alert(
             "操作失败",
@@ -173,7 +177,9 @@ struct ProviderSettingsSheet: View {
 
     private func subtitle(for provider: ProviderItem) -> String {
         let kind = provider.isManaged ? "OAuth 托管" : ProviderWireType.title(for: provider.type)
-        var parts = [kind, "\(provider.models.count) 个模型"]
+        var parts = [kind]
+        if provider.isRegistryManaged { parts.append("Registry") }
+        parts.append("\(provider.models.count) 个模型")
         if !provider.isManaged, !provider.hasAPIKey { parts.append("未设置 key") }
         return parts.joined(separator: " · ")
     }
@@ -474,9 +480,11 @@ private struct ModelDraft: Identifiable, Equatable {
     let id = UUID()
     var model = ""
     var contextSize = ""
+    var maxOutputSize: Int?
     var displayName = ""
     var capabilities = ["tool_use", "thinking"]
     var supportEfforts: [String] = []
+    var offEffort: String?
     var adaptiveThinking: Bool? = true
 
     init() {}
@@ -484,9 +492,11 @@ private struct ModelDraft: Identifiable, Equatable {
     init(_ entry: ConfigModelEntry) {
         model = entry.model
         contextSize = entry.maxContextSize.map(String.init) ?? ""
+        maxOutputSize = entry.maxOutputSize
         displayName = entry.displayName ?? ""
         capabilities = entry.capabilities ?? []
         supportEfforts = entry.supportEfforts ?? []
+        offEffort = entry.offEffort
         adaptiveThinking = entry.adaptiveThinking
     }
 
@@ -500,12 +510,15 @@ private struct ModelDraft: Identifiable, Equatable {
     /// 网页端 `iZ`：空的可选字段不带。
     var input: ProviderModelInput {
         let name = displayName.trimmingCharacters(in: .whitespaces)
+        let normalizedOffEffort = offEffort?.trimmingCharacters(in: .whitespaces)
         return ProviderModelInput(
             model: model.trimmingCharacters(in: .whitespaces),
             maxContextSize: Int(contextSize.trimmingCharacters(in: .whitespaces)) ?? 0,
+            maxOutputSize: maxOutputSize.flatMap { $0 >= 1 ? $0 : nil },
             displayName: name.isEmpty ? nil : name,
             capabilities: capabilities.isEmpty ? nil : capabilities,
             supportEfforts: supportEfforts.isEmpty ? nil : supportEfforts,
+            offEffort: normalizedOffEffort?.isEmpty == false ? normalizedOffEffort : nil,
             adaptiveThinking: adaptiveThinking
         )
     }
@@ -569,6 +582,7 @@ private struct ProviderEditView: View {
     }
 
     private var isAdding: Bool { provider == nil }
+    private var isRegistryManaged: Bool { provider?.isRegistryManaged == true }
     private var isDirty: Bool { form != original }
 
     var body: some View {
@@ -611,21 +625,34 @@ private struct ProviderEditView: View {
     private var editor: some View {
         Form {
             Section {
-                LabeledContent("名称") {
-                    TextField("必填", text: $form.name)
-                        .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                if let provider, isRegistryManaged {
+                    LabeledContent("名称", value: provider.id)
+                    LabeledContent("API 协议", value: ProviderWireType.title(for: provider.type))
+                    LabeledContent("Base URL", value: provider.baseURL?.isEmpty == false ? provider.baseURL! : "—")
+                    if let registry = provider.registry {
+                        LabeledContent("Registry", value: registry.id)
+                    }
+                } else {
+                    LabeledContent("名称") {
+                        TextField("必填", text: $form.name)
+                            .multilineTextAlignment(.trailing)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    Picker("API 协议", selection: $form.type) {
+                        ForEach(ProviderWireType.allCases) { Text($0.title).tag($0) }
+                    }
+                    LabeledContent("Base URL") {
+                        TextField(isAdding ? "必填" : "https://api.example.com/v1", text: $form.baseURL)
+                            .multilineTextAlignment(.trailing)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
                 }
-                Picker("API 协议", selection: $form.type) {
-                    ForEach(ProviderWireType.allCases) { Text($0.title).tag($0) }
-                }
-                LabeledContent("Base URL") {
-                    TextField(isAdding ? "必填" : "https://api.example.com/v1", text: $form.baseURL)
-                        .multilineTextAlignment(.trailing)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+            } footer: {
+                if let registry = provider?.registry {
+                    Text("该供应商由自定义 Registry（\(registry.id)）托管，名称、协议、地址与模型列表由 Registry 统一管理。")
                 }
             }
 
@@ -652,37 +679,52 @@ private struct ProviderEditView: View {
                 }
             } header: {
                 Text("API Key")
+            } footer: {
+                if isRegistryManaged {
+                    Text("此 API Key 由同一 Registry 下的所有供应商共享，保存后会同步更新。")
+                }
             }
 
             Section {
-                ForEach(form.models) { draft in
+                if isRegistryManaged {
+                    if form.models.isEmpty {
+                        Text("暂无模型").foregroundStyle(.secondary)
+                    }
+                    ForEach(form.models) { draft in
+                        LabeledContent(draft.title, value: contextLabel(draft.contextSize))
+                    }
+                } else {
+                    ForEach(form.models) { draft in
+                        Button {
+                            editingModelID = draft.id
+                        } label: {
+                            LabeledContent {
+                                Text(contextLabel(draft.contextSize))
+                            } label: {
+                                Text(draft.title)
+                                    .foregroundStyle(draft.model.isEmpty ? .secondary : .primary)
+                            }
+                        }
+                        .tint(.primary)
+                    }
+                    .onDelete { offsets in
+                        guard form.models.count - offsets.count >= 1 else { return }
+                        form.models.remove(atOffsets: offsets)
+                    }
                     Button {
+                        let draft = ModelDraft()
+                        form.models.append(draft)
                         editingModelID = draft.id
                     } label: {
-                        LabeledContent {
-                            Text(contextLabel(draft.contextSize))
-                        } label: {
-                            Text(draft.title)
-                                .foregroundStyle(draft.model.isEmpty ? .secondary : .primary)
-                        }
+                        Label("添加模型", image: "mc-plus")
                     }
-                    .tint(.primary)
-                }
-                .onDelete { offsets in
-                    guard form.models.count - offsets.count >= 1 else { return }
-                    form.models.remove(atOffsets: offsets)
-                }
-                Button {
-                    let draft = ModelDraft()
-                    form.models.append(draft)
-                    editingModelID = draft.id
-                } label: {
-                    Label("添加模型", image: "mc-plus")
                 }
             } header: {
                 Text("模型")
             } footer: {
-                Text("左滑删除模型，至少保留一个。")
+                if !isRegistryManaged {
+                    Text("左滑删除模型，至少保留一个。")
+                }
             }
 
             if !isAdding {
@@ -723,7 +765,11 @@ private struct ProviderEditView: View {
             Button("取消", role: .cancel) {}
             Button("确认删除", role: .destructive) { Task { await delete() } }
         } message: {
-            Text("确认删除 \(provider?.title ?? "") 及其 \(form.models.count) 个模型？")
+            if isRegistryManaged {
+                Text("确认删除 \(provider?.title ?? "")？删除后会将其从该 Registry 中排除。")
+            } else {
+                Text("确认删除 \(provider?.title ?? "") 及其 \(form.models.count) 个模型？")
+            }
         }
         .alert(
             isAdding ? "添加失败" : "保存失败",
@@ -761,7 +807,7 @@ private struct ProviderEditView: View {
         initial.type = ProviderWireType(rawValue: provider.type) ?? .openai
         initial.baseURL = provider.baseURL ?? ""
         let drafts = models(of: provider)
-        initial.models = drafts.isEmpty ? [ModelDraft()] : drafts
+        initial.models = (drafts.isEmpty && !provider.isRegistryManaged) ? [ModelDraft()] : drafts
         form = initial
         original = initial
         // 列表不带 key，单独拿一次预填（网页端同样只在有 key 时取）。
@@ -774,6 +820,10 @@ private struct ProviderEditView: View {
 
     /// 网页端 `$1e` 的校验。
     private func validate() -> String? {
+        if isRegistryManaged {
+            if form.models.isEmpty { return "该 Registry 供应商缺少可用模型配置，请在电脑端刷新后再保存" }
+            return nil
+        }
         let name = form.name.trimmingCharacters(in: .whitespaces)
         if name.isEmpty { return "名称不能为空" }
         if name.wholeMatch(of: /[\p{L}\p{N}][\p{L}\p{N}\-_ ]*/) == nil {
@@ -808,14 +858,32 @@ private struct ProviderEditView: View {
         do {
             if let provider {
                 // 网页端 `B1e`：改名带 new_id；key 留空且不是预填的就不动；默认模型还在列表里就保留。
+                // 2.11+ 自定义 Registry 托管供应商必须原样保留 type / base_url / model id 集合，否则服务端拒收。
                 let defaultModel = provider.defaultModel.map { value in
                     value.firstIndex(of: "/").map { String(value[value.index(after: $0)...]) } ?? value
                 }
-                var body = ProviderWriteBody(type: form.type.rawValue, models: models)
-                body.newID = name == provider.id ? nil : name
+                let effectiveModels: [ProviderModelInput] = isRegistryManaged
+                    ? models.map {
+                        ProviderModelInput(
+                            model: $0.model,
+                            maxContextSize: max(1, $0.maxContextSize),
+                            maxOutputSize: $0.maxOutputSize,
+                            displayName: $0.displayName,
+                            capabilities: $0.capabilities,
+                            supportEfforts: $0.supportEfforts,
+                            offEffort: $0.offEffort,
+                            adaptiveThinking: $0.adaptiveThinking
+                        )
+                    }
+                    : models
+                var body = ProviderWriteBody(
+                    type: isRegistryManaged ? provider.type : form.type.rawValue,
+                    models: effectiveModels
+                )
+                body.newID = (isRegistryManaged || name == provider.id) ? nil : name
                 body.apiKey = key.isEmpty && !keyPrefilled ? nil : key
-                body.baseURL = baseURL.isEmpty ? nil : baseURL
-                if let defaultModel, models.contains(where: { $0.model == defaultModel }) {
+                body.baseURL = isRegistryManaged ? provider.baseURL : (baseURL.isEmpty ? nil : baseURL)
+                if let defaultModel, effectiveModels.contains(where: { $0.model == defaultModel }) {
                     body.defaultModel = defaultModel
                 }
                 try await client.replaceProvider(provider.id, body: body)

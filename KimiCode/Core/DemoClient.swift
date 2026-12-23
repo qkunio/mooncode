@@ -164,9 +164,13 @@ extension DemoClient: KapServicing {
         _ name: String,
         in sessionID: String,
         args: String?,
-        attachments: [PromptBody.Part]
+        attachments: [PromptBody.Part],
+        promptID: String? = nil
     ) async throws -> SkillActivationResponse {
-        await backend.activateSkill(deviceID: deviceID, sessionID: sessionID, name: name, args: args, attachments: attachments)
+        await backend.activateSkill(
+            deviceID: deviceID, sessionID: sessionID, name: name,
+            args: args, attachments: attachments, promptID: promptID
+        )
     }
 
     func pendingApprovals(_: String) async throws -> ApprovalList {
@@ -610,17 +614,26 @@ private actor DemoBackend {
         sessionID: String,
         name: String,
         args: String?,
-        attachments: [PromptBody.Part]
+        attachments: [PromptBody.Part],
+        promptID: String? = nil
     ) -> SkillActivationResponse {
         let trimmedArgs = args?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let promptText = trimmedArgs.isEmpty ? "/\(name)" : "/\(name) \(trimmedArgs)"
         let parts: [PromptBody.Part] = [.text(promptText)] + attachments
-        _ = sendPrompt(
+        var body = PromptBody(content: parts, model: nil, thinking: nil, permissionMode: nil)
+        if let promptID, !promptID.isEmpty {
+            body.submissionID = promptID
+        }
+        let accepted = sendPrompt(
             deviceID: deviceID,
             sessionID: sessionID,
-            body: PromptBody(content: parts, model: nil, thinking: nil, permissionMode: nil)
+            body: body
         )
-        return SkillActivationResponse(activated: true, skillName: name)
+        return SkillActivationResponse(
+            activated: true,
+            skillName: name,
+            promptID: accepted.promptID ?? promptID
+        )
     }
 
     func abort(deviceID: String, sessionID: String) {

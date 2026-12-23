@@ -319,9 +319,10 @@ final class ChatModel {
     /// composer 用：忙时只给「停止」。
     var isBusy: Bool { isWorking }
 
-    /// 上一轮怎么结束的：`cancelled` 画「已手动终止」，`failed` 画失败卡片 + 继续。
+    /// 上一轮怎么结束的：`cancelled` 画「已手动终止」，`blocked` 画 Hook 拦截卡片（无继续），`failed` 画失败卡片 + 继续。
     enum TurnEnd: Equatable, Sendable {
         case cancelled
+        case blocked(message: String?)
         case failed(maxSteps: Bool, message: String?, meta: String?)
     }
 
@@ -388,6 +389,9 @@ final class ChatModel {
             case "max_steps": return .failed(maxSteps: true, message: phase?["message"]?.stringValue, meta: "loop.max_steps_exceeded")
             default: return .failed(maxSteps: false, message: phase?["message"]?.stringValue ?? last.error, meta: nil)
             }
+        }
+        if last.endReason == "blocked" {
+            return .blocked(message: last.error)
         }
         switch last.state {
         case "cancelled":
@@ -745,8 +749,13 @@ final class ChatModel {
         }
         applyAgentMeta()
         reconcileOptimisticPrompts()
-        // 这一轮已经跑起来了，或者跑得太快、回复已经落进正文（体验模式轮询时会这样）：空档结束。
-        if awaitingTurn, transcript.isTurnActive || (optimisticPrompts.isEmpty && entries.last?.isAssistant == true) {
+        // 这一轮已经跑起来了，或者跑得太快、回复/终态失败（含无 items 的 Hook 拦截）已经落进正文：空档结束。
+        let settledLastTurn = optimisticPrompts.isEmpty && (
+            entries.last?.isAssistant == true
+                || transcript.lastTurn?.state == "failed"
+                || transcript.lastTurn?.endReason == "blocked"
+        )
+        if awaitingTurn, transcript.isTurnActive || settledLastTurn {
             setAwaitingTurn(false)
         }
         syncDerivedState()
@@ -783,8 +792,8 @@ final class ChatModel {
         }
         let serverActive = agentState?.isWorking ?? transcript.isTurnActive
         optimisticPrompts.removeAll { prompt in
-            // 回执丢失后，服务端正文也可以通过调用方指定的 PUT ID 确认提交。
-            if let body = prompt.retryBody, known.contains(body.submissionID) { return true }
+            // 回执丢失后，服务端正文也可以通过调用方指定的 prompt_id / PUT ID 确认提交。
+            if known.contains(prompt.retryBody?.submissionID ?? prompt.id.uuidString) { return true }
             guard !prompt.failed else { return false }
             if [prompt.promptID, prompt.userMessageID].compactMap({ $0 }).contains(where: known.contains) {
                 return true
@@ -1030,6 +1039,12 @@ final class ChatModel {
                 return
             }
             pendingQueuedPrompts.removeAll { $0.id == pendingID }
+
+            if accepted.wasAborted {
+                syncQueuedPrompts()
+                holdsLocalConfig = false
+                return
+            }
 
             if accepted.isQueued {
                 let resolvedID = accepted.promptID?.isEmpty == false
@@ -1358,8 +1373,14 @@ final class ChatModel {
                 if mode == .normal, !optimistic.wasQueued, let skill = optimistic.skill {
                     let parts = uploaded.images.map(PromptBody.Part.image) + uploaded.files.map(PromptBody.Part.file)
                     do {
-                        _ = try await client.activateSkill(skill.name, in: sessionID, args: optimistic.skillArgs, attachments: parts)
-                        accepted = nil
+                        let activation = try await client.activateSkill(
+                            skill.name,
+                            in: sessionID,
+                            args: optimistic.skillArgs,
+                            attachments: parts,
+                            promptID: optimistic.id.uuidString
+                        )
+                        accepted = activation.promptAccepted
                     } catch KapError.http(status: 404, _) {
                         body.skills = nil
                         accepted = try await submitBody(body, for: optimistic, in: sessionID)
@@ -1367,6 +1388,11 @@ final class ChatModel {
                 } else {
                     accepted = try await submitBody(body, for: optimistic, in: sessionID)
                 }
+            }
+            if accepted?.wasAborted == true {
+                optimisticPrompts.removeAll { $0.id == optimistic.id }
+                holdsLocalConfig = false
+                return
             }
             if accepted?.isQueued == true {
                 optimisticPrompts.removeAll { $0.id == optimistic.id }
