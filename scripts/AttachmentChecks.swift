@@ -556,7 +556,7 @@ struct AttachmentChecks {
 
         // 2.11.0: itemless hook-blocked turn (end_reason = "blocked", turn-level prompt_ids)
         let blockedPage = try JSONDecoder().decode(ConversationPage.self, from: Data("""
-            {"turns":[{"turn_id":"t_blocked_1","ordinal":1,"status":"finished","outcome":"failed",\
+            {"turns":[{"turn_id":"t_blocked_1","ordinal":1,"kind":"agent","status":"ended","outcome":"failed",\
             "end_reason":"blocked","prompt_ids":["blocked-e2e"],"started_at":"2026-12-23T10:00:00Z",\
             "ended_at":"2026-12-23T10:00:01Z","error":{"message":"Blocked by policy hook"},\
             "steps":[],"items":[]}],"has_more":false}
@@ -565,7 +565,7 @@ struct AttachmentChecks {
         precondition(blockedTranscript.prompts.first?.promptId == "blocked-e2e")
         precondition(blockedTranscript.prompts.first?.status == "blocked")
         let blockedEvent = try JSONDecoder().decode(ConversationWireEvent.self, from: Data("""
-            {"type":"turn.ended","turn":{"turn_id":"t_blocked_ws","ordinal":2,"status":"finished","outcome":"failed",\
+            {"type":"turn.ended","turn":{"turn_id":"t_blocked_ws","ordinal":2,"kind":"agent","status":"ended","outcome":"failed",\
             "end_reason":"blocked","prompt_ids":["blocked-ws-1"],"started_at":"2026-12-23T10:01:00Z",\
             "error":{"message":"Blocked over WS"},"steps":[],"items":[]}}
             """.utf8))
