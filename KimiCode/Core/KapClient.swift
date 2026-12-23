@@ -427,11 +427,13 @@ struct KapClient: Sendable {
         _ name: String,
         in sessionID: String,
         args: String?,
-        attachments: [PromptBody.Part]
+        attachments: [PromptBody.Part],
+        promptID: String? = nil
     ) async throws -> SkillActivationResponse {
         let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
         let body = SkillActivationBody(
             args: args?.isEmpty == false ? args : nil,
+            promptID: promptID?.isEmpty == false ? promptID : nil,
             attachments: attachments.isEmpty ? nil : attachments
         )
         return try await post("sessions/\(sessionID)/skills/\(encodedName):activate", body: body)

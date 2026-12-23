@@ -96,3 +96,22 @@ curl -H "Authorization: Bearer $REFRESH_TOKEN" \
 - 发送、直接插话和技能激活按编码后的 JSON 请求体计算 8 MiB 上限。
   41307 优先展示 `details.limit_bytes`。文件走独立上传，沿用原有大小限制。
 - 本地验证运行 `bash scripts/check-attachments.sh`。模拟接口只使用测试数据，无需登录。
+
+## 2.11.0 准入回执、Hook 拦截与 Registry 供应商兼容（2026-12-23）
+
+对照 Kimi Code CLI `2.11.0`（[`5ee2c92e`](https://github.com/MoonshotAI/kimi-code/tree/5ee2c92e)）的 KAP 文档与契约：
+
+- `GET /meta` 新增 `capabilities.prompt_submit_ack: true`；`PUT /sessions/{id}/prompts/{prompt_id}`
+  改为准入即回执（`submitted: true`、`accepted_as`、`status: "queued"` 仅排队时返回，不再返回 `turn_id`）。
+  若准备期被 `:abort` 撤回，服务端返回 `200` + `{ submitted: false, aborted: true }`；`PromptAccepted.wasAborted`
+  将其视为已撤回并直接移除本地占位/乐观项，不进入等待态、不报错。
+- `UserPromptSubmit` Hook 拦截提示词时，服务端生成无 `items` 的失败轮次（`end_reason: "blocked"`），并在 turn 顶层携带
+  `prompt_ids`。`ConversationTurn` 解码并透传 `prompt_ids` 供乐观消息核销，`ChatModel` 对 `blocked` 区分
+  `TurnEnd.blocked`，即使新会话首条消息被拦截（`entries` 为空）也会展示「提示词已被 Hook 拦截」卡片且不提供「继续」按钮。
+- `POST /sessions/{id}/skills/{name}:activate` 支持传入 `prompt_id` 并立即返回 `{ activated, skill_name, prompt_id?, held? }`；
+  `ChatModel` 透传本次提交 ID 并用返回的 `prompt_id` 精确核销，`held: true` 视为已入队并刷新队列；旧服务端缺省时保持原有回退。
+- `GET /providers` / `GET /providers/{id}` 为自定义 `api.json` registry 导入的供应商增加 `registry` 字段；
+  `ProviderEditView` 锁定其受托管的 `名称 / API 协议 / Base URL / 模型列表`，仅开放跨同 Registry 共享的 API Key 编辑，
+  保存时原样保留受托管字段避免触发 `40001`；同时透传模型级 `off_effort` 与 `max_output_size`。
+- 回归脚本 `bash scripts/check-attachments.sh` 覆盖 2.11.0 立即回执、准备期撤回、无 `items` Hook 拦截轮次核销、
+  技能激活 `prompt_id` / `held` 与 Registry 供应商及 `off_effort` 编解码。

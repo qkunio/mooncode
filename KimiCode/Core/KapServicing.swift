@@ -65,7 +65,8 @@ protocol KapServicing: Sendable {
         _ name: String,
         in sessionID: String,
         args: String?,
-        attachments: [PromptBody.Part]
+        attachments: [PromptBody.Part],
+        promptID: String?
     ) async throws -> SkillActivationResponse
 
     // 权限确认 / 提问
@@ -103,10 +104,21 @@ extension KapServicing {
 
     @discardableResult
     func activateSkill(
+        _ name: String,
+        in sessionID: String,
+        args: String?,
+        attachments: [PromptBody.Part]
+    ) async throws -> SkillActivationResponse {
+        try await activateSkill(name, in: sessionID, args: args, attachments: attachments, promptID: nil)
+    }
+
+    @discardableResult
+    func activateSkill(
         _: String,
         in _: String,
         args _: String?,
-        attachments _: [PromptBody.Part]
+        attachments _: [PromptBody.Part],
+        promptID _: String?
     ) async throws -> SkillActivationResponse {
         throw KapError.http(status: 404, body: "")
     }

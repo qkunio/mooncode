@@ -116,6 +116,7 @@ struct ServerMeta: Decodable, Sendable {
         var terminal = false
         var interactionsList = false
         var sessionWait = false
+        var promptSubmitAck = false
 
         enum CodingKeys: String, CodingKey {
             case websocket, mcp, tasks, terminal
@@ -123,6 +124,7 @@ struct ServerMeta: Decodable, Sendable {
             case fsQuery = "fs_query"
             case interactionsList = "interactions_list"
             case sessionWait = "session_wait"
+            case promptSubmitAck = "prompt_submit_ack"
         }
 
         init(from decoder: any Decoder) throws {
@@ -135,6 +137,7 @@ struct ServerMeta: Decodable, Sendable {
             terminal = (try? c.decodeIfPresent(Bool.self, forKey: .terminal)) ?? false
             interactionsList = (try? c.decodeIfPresent(Bool.self, forKey: .interactionsList)) ?? false
             sessionWait = (try? c.decodeIfPresent(Bool.self, forKey: .sessionWait)) ?? false
+            promptSubmitAck = (try? c.decodeIfPresent(Bool.self, forKey: .promptSubmitAck)) ?? false
         }
     }
 
@@ -570,14 +573,36 @@ struct PromptBody: Encodable, Sendable {
 struct PromptAccepted: Decodable, Sendable {
     let acceptedAs: String?
     let turnID: String?
-    var isQueued: Bool { acceptedAs.map { $0 == "queue" } ?? (status == "queued") }
+    /// 2.11+ `PUT /prompts/{id}` 立即回执：`true` 表示已准入，`false`（常伴随 `aborted: true`）表示准备期已撤回。
+    let submitted: Bool?
+    let aborted: Bool?
+    var wasAborted: Bool { aborted == true || submitted == false }
+    var isQueued: Bool { !wasAborted && (acceptedAs.map { $0 == "queue" } ?? (status == "queued")) }
 
     let promptID: String?
     let userMessageID: String?
     let status: String?
 
+    init(
+        acceptedAs: String? = nil,
+        turnID: String? = nil,
+        submitted: Bool? = nil,
+        aborted: Bool? = nil,
+        promptID: String? = nil,
+        userMessageID: String? = nil,
+        status: String? = nil
+    ) {
+        self.acceptedAs = acceptedAs
+        self.turnID = turnID
+        self.submitted = submitted
+        self.aborted = aborted
+        self.promptID = promptID
+        self.userMessageID = userMessageID
+        self.status = status
+    }
+
     enum CodingKeys: String, CodingKey {
-        case status
+        case status, submitted, aborted
         case acceptedAs = "accepted_as"
         case turnID = "turn_id"
         case promptID = "prompt_id"
@@ -1233,6 +1258,30 @@ struct ServerConfigPatch: Encodable, Sendable {
 
 /// `GET /providers` 的一项。`GET /providers/{id}` 额外带 `api_key`（编辑表单预填用）。
 struct ProviderItem: Decodable, Identifiable, Hashable, Sendable {
+    /// 2.11+ 自定义 api.json registry 来源信息。归属 registry 的供应商仅允许更新共享 API Key 与默认模型。
+    struct Registry: Decodable, Hashable, Sendable {
+        let id: String
+        let url: String
+        let excluded: [String]
+
+        init(id: String, url: String, excluded: [String] = []) {
+            self.id = id
+            self.url = url
+            self.excluded = excluded
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, url, excluded
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
+            excluded = (try? c.decodeIfPresent([String].self, forKey: .excluded)) ?? []
+        }
+    }
+
     let id: String
     let type: String
     let baseURL: String?
@@ -1241,6 +1290,7 @@ struct ProviderItem: Decodable, Identifiable, Hashable, Sendable {
     let status: Status
     let models: [String]
     let apiKey: String?
+    let registry: Registry?
 
     enum Status: String, Decodable, Sendable {
         case connected, error, unconfigured
@@ -1248,10 +1298,12 @@ struct ProviderItem: Decodable, Identifiable, Hashable, Sendable {
 
     /// Kimi 订阅：OAuth 托管，不能在这里改（网页端 `oZ`）。
     var isManaged: Bool { id == KimiConfig.kimiSubscriptionProvider && type == "kimi" }
+    /// 自定义 Registry 托管：仅 API Key（跨同 Registry 共享）可在此处修改。
+    var isRegistryManaged: Bool { registry != nil }
     var title: String { isManaged ? "Kimi 订阅" : id }
 
     enum CodingKeys: String, CodingKey {
-        case id, type, status, models
+        case id, type, status, models, registry
         case baseURL = "base_url"
         case defaultModel = "default_model"
         case hasAPIKey = "has_api_key"
@@ -1268,6 +1320,7 @@ struct ProviderItem: Decodable, Identifiable, Hashable, Sendable {
         status = (try? c.decode(Status.self, forKey: .status)) ?? .unconfigured
         models = (try? c.decodeIfPresent([String].self, forKey: .models)) ?? []
         apiKey = try? c.decodeIfPresent(String.self, forKey: .apiKey)
+        registry = try? c.decodeIfPresent(Registry.self, forKey: .registry)
     }
 }
 
@@ -1308,10 +1361,34 @@ struct ConfigModelEntry: Decodable, Sendable {
     let provider: String
     let model: String
     let maxContextSize: Int?
+    let maxOutputSize: Int?
     let displayName: String?
     let capabilities: [String]?
     let supportEfforts: [String]?
+    let offEffort: String?
     let adaptiveThinking: Bool?
+
+    init(
+        provider: String,
+        model: String,
+        maxContextSize: Int?,
+        maxOutputSize: Int? = nil,
+        displayName: String?,
+        capabilities: [String]?,
+        supportEfforts: [String]?,
+        offEffort: String? = nil,
+        adaptiveThinking: Bool?
+    ) {
+        self.provider = provider
+        self.model = model
+        self.maxContextSize = maxContextSize
+        self.maxOutputSize = maxOutputSize
+        self.displayName = displayName
+        self.capabilities = capabilities
+        self.supportEfforts = supportEfforts
+        self.offEffort = offEffort
+        self.adaptiveThinking = adaptiveThinking
+    }
 }
 
 /// 只解码 `GET /config` 的 `models` 段；单项坏了跳过，不影响其他。
@@ -1336,17 +1413,41 @@ struct ServerConfigModels: Decodable, Sendable {
 struct ProviderModelInput: Encodable, Sendable {
     let model: String
     let maxContextSize: Int
+    let maxOutputSize: Int?
     let displayName: String?
     let capabilities: [String]?
     let supportEfforts: [String]?
+    let offEffort: String?
     let adaptiveThinking: Bool?
+
+    init(
+        model: String,
+        maxContextSize: Int,
+        maxOutputSize: Int? = nil,
+        displayName: String?,
+        capabilities: [String]?,
+        supportEfforts: [String]?,
+        offEffort: String? = nil,
+        adaptiveThinking: Bool?
+    ) {
+        self.model = model
+        self.maxContextSize = maxContextSize
+        self.maxOutputSize = maxOutputSize
+        self.displayName = displayName
+        self.capabilities = capabilities
+        self.supportEfforts = supportEfforts
+        self.offEffort = offEffort
+        self.adaptiveThinking = adaptiveThinking
+    }
 
     enum CodingKeys: String, CodingKey {
         case model
         case maxContextSize = "max_context_size"
+        case maxOutputSize = "max_output_size"
         case displayName = "display_name"
         case capabilities
         case supportEfforts = "support_efforts"
+        case offEffort = "off_effort"
         case adaptiveThinking = "adaptive_thinking"
     }
 }
@@ -1647,15 +1748,54 @@ struct SkillListResponse: Decodable, Sendable {
 
 struct SkillActivationBody: Encodable, Sendable {
     var args: String?
+    var promptID: String?
     var attachments: [PromptBody.Part]?
+
+    enum CodingKeys: String, CodingKey {
+        case args, attachments
+        case promptID = "prompt_id"
+    }
 }
 
 struct SkillActivationResponse: Decodable, Sendable {
     let activated: Bool?
     let skillName: String?
+    let promptID: String?
+    let held: Bool?
+
+    init(
+        activated: Bool? = nil,
+        skillName: String? = nil,
+        promptID: String? = nil,
+        held: Bool? = nil
+    ) {
+        self.activated = activated
+        self.skillName = skillName
+        self.promptID = promptID
+        self.held = held
+    }
+
+    /// 2.11+ 非 held 激活立即返回 `prompt_id` 供精确核销；worktree 准备期间的 `held == true` 视为已入队。
+    var promptAccepted: PromptAccepted? {
+        if held == true {
+            return PromptAccepted(
+                acceptedAs: "queue",
+                submitted: true,
+                promptID: promptID,
+                status: "queued"
+            )
+        }
+        guard let promptID, !promptID.isEmpty else { return nil }
+        return PromptAccepted(
+            acceptedAs: "turn",
+            submitted: true,
+            promptID: promptID
+        )
+    }
 
     enum CodingKeys: String, CodingKey {
-        case activated
+        case activated, held
         case skillName = "skill_name"
+        case promptID = "prompt_id"
     }
 }

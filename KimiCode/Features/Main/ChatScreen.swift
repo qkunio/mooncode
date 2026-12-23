@@ -355,7 +355,7 @@ private struct ChatContent: View {
 
     /// 已有会话、正文还是空的：首屏历史还没到（ChatModel 刚建好时 isLoading 还没置上，不能靠它）。
     private static func isAwaitingHistory(_ chat: ChatModel) -> Bool {
-        !chat.isDraft && chat.entries.isEmpty && chat.optimisticPrompts.isEmpty
+        !chat.isDraft && chat.entries.isEmpty && chat.optimisticPrompts.isEmpty && chat.lastTurnEnd == nil
     }
 
     /// 输入框以 `/` 开头且为单行无空格时，在输入框上方浮层展示斜杠技能候选项。
@@ -391,7 +391,7 @@ private struct ChatContent: View {
             }
             .overlay {
                 // 新对话还没发任何东西：中间放欢迎语。
-                if chat.isDraft, chat.entries.isEmpty, chat.optimisticPrompts.isEmpty {
+                if chat.isDraft, chat.entries.isEmpty, chat.optimisticPrompts.isEmpty, chat.lastTurnEnd == nil {
                     WelcomeHero(face: face) {
                         Text("你来啦，在\(chat.workspace?.displayName ?? "这里")里开始创造吧")
                     }

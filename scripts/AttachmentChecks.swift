@@ -13,11 +13,18 @@ private actor AttachmentCheckClient: KapServicing {
     var uploads: [Upload] = []
     var prompts: [PromptBody] = []
     var failNextPrompt = false
+    var nextPromptAccepted: PromptAccepted?
+    var nextTranscriptPage: TranscriptPage?
+    var lastActivatedSkillPromptID: String?
+    var nextSkillActivation: SkillActivationResponse?
     var failUploadAt: Int?
     var uploadAttempts = 0
     var beforeResponse: (@Sendable () async -> Void)?
 
     func failPromptOnce() { failNextPrompt = true }
+    func respondNextPrompt(_ accepted: PromptAccepted) { nextPromptAccepted = accepted }
+    func respondNextTranscript(_ page: TranscriptPage) { nextTranscriptPage = page }
+    func respondNextSkillActivation(_ response: SkillActivationResponse) { nextSkillActivation = response }
     func failUploadOnce(at attempt: Int) { failUploadAt = attempt }
     func echoBeforeResponse(_ callback: @escaping @Sendable () async -> Void) { beforeResponse = callback }
 
@@ -37,6 +44,11 @@ private actor AttachmentCheckClient: KapServicing {
         if failNextPrompt {
             failNextPrompt = false
             throw KapError.api(code: 50001, message: "test prompt failure")
+        }
+        if let override = nextPromptAccepted {
+            nextPromptAccepted = nil
+            if let callback = beforeResponse { beforeResponse = nil; await callback() }
+            return override
         }
         let accepted = try await base.sendPrompt(body, to: sessionID)
         if let callback = beforeResponse { beforeResponse = nil; await callback() }
@@ -96,13 +108,33 @@ private actor AttachmentCheckClient: KapServicing {
     }
     func deleteSession(_ id: String) async throws { try await base.deleteSession(id) }
     func transcript(_ id: String, pageSize: Int, beforeTurn: String?) async throws -> TranscriptPage {
-        try await base.transcript(id, pageSize: pageSize, beforeTurn: beforeTurn)
+        if let override = nextTranscriptPage {
+            nextTranscriptPage = nil
+            return override
+        }
+        return try await base.transcript(id, pageSize: pageSize, beforeTurn: beforeTurn)
     }
     func undo(_ id: String, count: Int) async throws { try await base.undo(id, count: count) }
     func createSession(in workspace: Workspace, agentConfig: AgentConfigPatch) async throws -> SessionSummary {
         try await base.createSession(in: workspace, agentConfig: agentConfig)
     }
     func abort(_ id: String) async throws { try await base.abort(id) }
+    func activateSkill(
+        _ name: String,
+        in sessionID: String,
+        args: String?,
+        attachments: [PromptBody.Part],
+        promptID: String?
+    ) async throws -> SkillActivationResponse {
+        lastActivatedSkillPromptID = promptID
+        if let override = nextSkillActivation {
+            nextSkillActivation = nil
+            return override
+        }
+        return try await base.activateSkill(
+            name, in: sessionID, args: args, attachments: attachments, promptID: promptID
+        )
+    }
     func pendingApprovals(_ id: String) async throws -> ApprovalList { try await base.pendingApprovals(id) }
     func resolve(approval id: String, in session: String, with decision: ApprovalDecisionBody) async throws -> Bool {
         try await base.resolve(approval: id, in: session, with: decision)
@@ -127,7 +159,16 @@ private final class PromptProtocol: URLProtocol, @unchecked Sendable {
         let put = request.httpMethod == "PUT"
         var status = 200
         var json = #"{"code":0,"msg":"ok","data":{"prompt_id":"p","status":"running","accepted_as":"turn","turn_id":"t"}}"#
-        if path.contains("/old/") || path.contains("/old-steer/") {
+        if path.contains(":activate") {
+            precondition(request.httpMethod == "POST")
+            if path.contains("/held-skill:activate") {
+                json = #"{"code":0,"msg":"ok","data":{"activated":true,"skill_name":"held-skill","held":true,"prompt_id":"skill-held"}}"#
+            } else if path.contains("/legacy-skill:activate") {
+                json = #"{"code":0,"msg":"ok","data":{"activated":true,"skill_name":"legacy-skill"}}"#
+            } else {
+                json = #"{"code":0,"msg":"ok","data":{"activated":true,"skill_name":"summarize","prompt_id":"skill-p1"}}"#
+            }
+        } else if path.contains("/old/") || path.contains("/old-steer/") {
             if put {
                 status = path.contains("/old/") ? 404 : 405
             } else {
@@ -141,6 +182,10 @@ private final class PromptProtocol: URLProtocol, @unchecked Sendable {
                 json = #"{"code":40927,"msg":"conflict","data":null}"#
             } else if path.contains("/limit/") {
                 json = #"{"code":41307,"msg":"too large","data":null,"details":{"limit_bytes":1048576}}"#
+            } else if path.contains("/ack/") {
+                json = #"{"code":0,"msg":"ok","data":{"prompt_id":"p","user_message_id":"p","content":[{"type":"text","text":"check"}],"created_at":"2026-12-23T10:00:00Z","accepted_as":"turn","submitted":true}}"#
+            } else if path.contains("/aborted/") {
+                json = #"{"code":0,"msg":"ok","data":{"prompt_id":"p","user_message_id":"p","content":[{"type":"text","text":"check"}],"created_at":"2026-12-23T10:00:00Z","submitted":false,"aborted":true}}"#
             } else if path.contains("/queue/") {
                 json = #"{"code":0,"msg":"ok","data":{"prompt_id":"p","accepted_as":"queue"}}"#
             } else if path.contains("/timeout/") {
@@ -477,7 +522,170 @@ struct AttachmentChecks {
             _ = try await realClient.attachmentData(.url(URL(string: "file:///tmp/not-an-image")!), sessionID: "test")
             preconditionFailure("Local file URL must not be loaded from a transcript")
         } catch {}
+        // 2.11.0: server meta capabilities.prompt_submit_ack
+        let meta211 = try JSONDecoder().decode(ServerMeta.self, from: Data("""
+            {"product":"kimi-code","backend":"kap","kimi_agent_protocol_version":"2.11.0","server_version":"2.11.0",\
+            "capabilities":{"websocket":true,"prompt_submit_ack":true}}
+            """.utf8))
+        precondition(meta211.usesConversationProtocol && meta211.capabilities.promptSubmitAck)
+        let metaLegacy = try JSONDecoder().decode(ServerMeta.self, from: Data("""
+            {"product":"kimi-code","backend":"kap","server_version":"2.10.2","capabilities":{"websocket":true}}
+            """.utf8))
+        precondition(metaLegacy.usesConversationProtocol && !metaLegacy.capabilities.promptSubmitAck)
+
+        // 2.11.0: immediate prompt admission ack & preparation-phase abort
+        let ack = try await kap.sendPrompt(request, to: "ack")
+        precondition(ack.submitted == true && ack.acceptedAs == "turn" && ack.turnID == nil && ack.status == nil)
+        precondition(!ack.wasAborted && !ack.isQueued)
+        let aborted = try await kap.sendPrompt(request, to: "aborted")
+        precondition(aborted.submitted == false && aborted.aborted == true && aborted.wasAborted && !aborted.isQueued)
+
+        let abortClient = AttachmentCheckClient()
+        let abortSession = try await abortClient.createSession(in: workspace, agentConfig: config.patch)
+        let abortChat = makeChat(abortClient, session: abortSession)
+        defer { abortChat.stop() }
+        await abortClient.respondNextPrompt(PromptAccepted(submitted: false, aborted: true, promptID: "aborted-1"))
+        await abortChat.send("aborted during preparation")
+        precondition(abortChat.optimisticPrompts.isEmpty && abortChat.queuedPrompts.isEmpty)
+        precondition(!abortChat.isWorking && abortChat.errorMessage == nil)
+        await abortChat.send("start busy")
+        precondition(abortChat.isWorking)
+        await abortClient.respondNextPrompt(PromptAccepted(submitted: false, aborted: true, promptID: "aborted-q1"))
+        await abortChat.enqueue("queued then aborted")
+        precondition(abortChat.queuedPrompts.isEmpty && abortChat.errorMessage == nil)
+
+        // 2.11.0: itemless hook-blocked turn (end_reason = "blocked", turn-level prompt_ids)
+        let blockedPage = try JSONDecoder().decode(ConversationPage.self, from: Data("""
+            {"turns":[{"turn_id":"t_blocked_1","ordinal":1,"status":"finished","outcome":"failed",\
+            "end_reason":"blocked","prompt_ids":["blocked-e2e"],"started_at":"2026-12-23T10:00:00Z",\
+            "ended_at":"2026-12-23T10:00:01Z","error":{"message":"Blocked by policy hook"},\
+            "steps":[],"items":[]}],"has_more":false}
+            """.utf8))
+        let blockedTranscript = ConversationState(page: blockedPage).transcriptPage
+        precondition(blockedTranscript.prompts.first?.promptId == "blocked-e2e")
+        precondition(blockedTranscript.prompts.first?.status == "blocked")
+        let blockedEvent = try JSONDecoder().decode(ConversationWireEvent.self, from: Data("""
+            {"type":"turn.ended","turn":{"turn_id":"t_blocked_ws","ordinal":2,"status":"finished","outcome":"failed",\
+            "end_reason":"blocked","prompt_ids":["blocked-ws-1"],"started_at":"2026-12-23T10:01:00Z",\
+            "error":{"message":"Blocked over WS"},"steps":[],"items":[]}}
+            """.utf8))
+        var blockedConvState = ConversationState()
+        blockedConvState.apply(blockedEvent)
+        let blockedWsPage = blockedConvState.transcriptPage
+        precondition(blockedWsPage.prompts.first?.promptId == "blocked-ws-1")
+        if case let .turn(blockedTurn)? = blockedWsPage.items.first {
+            precondition(blockedTurn.triggerPromptId == "blocked-ws-1" && blockedTurn.endReason == "blocked")
+        } else {
+            preconditionFailure("Expected blocked turn item from WS event")
+        }
+
+        let blockedClient = AttachmentCheckClient()
+        let blockedSession = try await blockedClient.createSession(in: workspace, agentConfig: config.patch)
+        let blockedChat = makeChat(blockedClient, session: blockedSession)
+        defer { blockedChat.stop() }
+        await blockedClient.respondNextPrompt(
+            PromptAccepted(acceptedAs: "turn", submitted: true, promptID: "blocked-e2e")
+        )
+        await blockedChat.send("blocked message")
+        precondition(blockedChat.optimisticPrompts.count == 1)
+        precondition(blockedChat.optimisticPrompts[0].promptID == "blocked-e2e")
+        precondition(blockedChat.isWorking)
+        await blockedClient.respondNextTranscript(blockedTranscript)
+        await blockedChat.reload()
+        precondition(blockedChat.optimisticPrompts.isEmpty, "Turn-level prompt_ids must reconcile blocked optimistic bubble")
+        precondition(!blockedChat.isWorking, "Itemless blocked turn must clear awaitingTurn")
+        precondition(blockedChat.entries.isEmpty)
+        precondition(blockedChat.lastTurnEnd == .blocked(message: "Blocked by policy hook"))
+
+        // 2.11.0: skill activation prompt_id & held admission receipts
+        let skillBodyJSON = try JSONDecoder().decode(
+            JSONValue.self,
+            from: try JSONEncoder().encode(SkillActivationBody(args: "all", promptID: "client-skill-1", attachments: nil))
+        )
+        precondition(skillBodyJSON["prompt_id"]?.stringValue == "client-skill-1")
+        let activatedSkill = try await kap.activateSkill(
+            "summarize", in: "s1", args: "all", attachments: [], promptID: "client-skill-1"
+        )
+        precondition(activatedSkill.promptAccepted?.promptID == "skill-p1")
+        precondition(activatedSkill.promptAccepted?.isQueued == false && activatedSkill.promptAccepted?.wasAborted == false)
+        let heldSkill = try await kap.activateSkill(
+            "held-skill", in: "s1", args: nil, attachments: [], promptID: "client-skill-2"
+        )
+        precondition(heldSkill.held == true && heldSkill.promptAccepted?.isQueued == true)
+        precondition(heldSkill.promptAccepted?.promptID == "skill-held")
+        let legacySkill = try await kap.activateSkill(
+            "legacy-skill", in: "s1", args: nil, attachments: [], promptID: "client-skill-3"
+        )
+        precondition(legacySkill.promptAccepted == nil)
+
+        let skillInfo = try JSONDecoder().decode(SkillInfo.self, from: Data("""
+            {"name":"summarize","description":"Summarize","path":"/skills/summarize","source":"project"}
+            """.utf8))
+        let skillClient = AttachmentCheckClient()
+        let skillSession = try await skillClient.createSession(in: workspace, agentConfig: config.patch)
+        let skillChat = makeChat(skillClient, session: skillSession)
+        defer { skillChat.stop() }
+        await skillClient.respondNextSkillActivation(
+            SkillActivationResponse(activated: true, skillName: "summarize", promptID: "srv-skill-1", held: nil)
+        )
+        skillChat.selectedSkill = skillInfo
+        await skillChat.send("notes")
+        let sentSkillPromptID = await skillClient.lastActivatedSkillPromptID
+        precondition(sentSkillPromptID != nil && !sentSkillPromptID!.isEmpty)
+        precondition(skillChat.optimisticPrompts.count == 1)
+        precondition(skillChat.optimisticPrompts[0].promptID == "srv-skill-1")
+        precondition(!skillChat.optimisticPrompts[0].submittedWithoutReceipt)
+
+        let heldClient = AttachmentCheckClient()
+        let heldSession = try await heldClient.createSession(in: workspace, agentConfig: config.patch)
+        let heldChat = makeChat(heldClient, session: heldSession)
+        defer { heldChat.stop() }
+        await heldClient.respondNextSkillActivation(
+            SkillActivationResponse(activated: true, skillName: "summarize", promptID: "srv-held-1", held: true)
+        )
+        heldChat.selectedSkill = skillInfo
+        await heldChat.send("wait for worktree")
+        precondition(heldChat.optimisticPrompts.isEmpty && !heldChat.isWorking)
+
+        // 2.11.0: registry-managed providers, off_effort & max_output_size
+        let registryProvider = try JSONDecoder().decode(ProviderItem.self, from: Data("""
+            {"id":"corp-openai","type":"openai","base_url":"https://corp.example/v1","has_api_key":true,\
+            "status":"connected","models":["gpt-5"],"registry":{"id":"corp-reg","url":"https://corp.example/api.json","excluded":["legacy"]}}
+            """.utf8))
+        precondition(registryProvider.isRegistryManaged)
+        precondition(registryProvider.registry?.id == "corp-reg")
+        precondition(registryProvider.registry?.url == "https://corp.example/api.json")
+        precondition(registryProvider.registry?.excluded == ["legacy"])
+        let normalProvider = try JSONDecoder().decode(ProviderItem.self, from: Data("""
+            {"id":"custom","type":"openai","has_api_key":false,"status":"unconfigured","models":["m1"]}
+            """.utf8))
+        precondition(!normalProvider.isRegistryManaged && normalProvider.registry == nil)
+        let cfgModels = try JSONDecoder().decode(ServerConfigModels.self, from: Data("""
+            {"models":{"corp-openai/gpt-5":{"provider":"corp-openai","model":"gpt-5","maxContextSize":256000,\
+            "maxOutputSize":16384,"offEffort":"none","supportEfforts":["none","low","high"]}}}
+            """.utf8))
+        precondition(cfgModels.items.count == 1)
+        precondition(cfgModels.items[0].maxOutputSize == 16384 && cfgModels.items[0].offEffort == "none")
+        let encodedModelInput = try JSONDecoder().decode(
+            JSONValue.self,
+            from: try JSONEncoder().encode(
+                ProviderModelInput(
+                    model: "gpt-5",
+                    maxContextSize: 256000,
+                    maxOutputSize: 16384,
+                    displayName: "GPT-5",
+                    capabilities: nil,
+                    supportEfforts: ["none", "low", "high"],
+                    offEffort: "none",
+                    adaptiveThinking: nil
+                )
+            )
+        )
+        precondition(encodedModelInput["max_output_size"]?.intValue == 16384)
+        precondition(encodedModelInput["off_effort"]?.stringValue == "none")
+
         print("PASS: PUT receipts, fallback, queue snapshots, cancellation, retries, 8 MiB and 41307")
         print("PASS: image uploads, bounded JSON, retry preservation, image-only receipt reconciliation, repeated text, echo-before-response, preview sources, unique attachment identities, upstream file mentions and Markdown file links")
+        print("PASS: Kimi Code 2.11.0 prompt ack/abort, itemless hook-blocked turns, skill prompt_id/held receipts, registry providers and model pass-through")
     }
 }

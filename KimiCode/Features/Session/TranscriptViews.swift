@@ -112,11 +112,17 @@ struct ConversationList: View {
             .padding(.top, 16)
         }
 
-        if case let .failed(maxSteps, message, meta)? = chat.lastTurnEnd, !entries.isEmpty {
+        switch chat.lastTurnEnd {
+        case let .failed(maxSteps, message, meta) where !entries.isEmpty:
             TurnFailedCard(maxSteps: maxSteps, message: message, meta: meta) {
                 Task { await chat.resume() }
             }
             .padding(.top, 12)
+        case let .blocked(message):
+            TurnBlockedCard(message: message)
+                .padding(.top, 12)
+        default:
+            EmptyView()
         }
 
         if chat.isCompacting {
@@ -144,11 +150,13 @@ struct ConversationList: View {
         return entry.id
     }
 
-    /// 空闲时小脸放进哪条回复的页脚：最后一条是有内容的助手消息、且后面没有失败卡片。
+    /// 空闲时小脸放进哪条回复的页脚：最后一条是有内容的助手消息、且后面没有失败/拦截卡片。
     private func idleFaceFooterID(_ entries: [ChatEntry]) -> String? {
         guard !chat.isWorking, case let .assistant(entry)? = entries.last?.kind, entry.hasContent else { return nil }
-        if case .failed? = chat.lastTurnEnd { return nil }
-        return entry.id
+        switch chat.lastTurnEnd {
+        case .failed, .blocked: return nil
+        default: return entry.id
+        }
     }
 
     /// `tc`：上一轮被手动终止，分隔线画在最后一条（有内容的）助手消息下面。
@@ -1647,6 +1655,34 @@ private struct TurnFailedCard: View {
             Button("继续", action: resume)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Palette.dangerSoft, in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.danger.opacity(0.3), lineWidth: 0.5))
+    }
+}
+
+/// 2.11+ Hook 拦截提示词（`end_reason == "blocked"`）：不提供「继续」按钮（原消息未进入对话历史）。
+private struct TurnBlockedCard: View {
+    let message: String?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            MoonIcon("mc-alert-triangle", size: 15)
+                .foregroundStyle(Palette.danger)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("提示词已被 Hook 拦截")
+                    .font(.subheadline)
+                if let message, !message.isEmpty {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                }
+            }
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
