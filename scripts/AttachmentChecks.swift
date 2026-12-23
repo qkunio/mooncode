@@ -527,11 +527,11 @@ struct AttachmentChecks {
             {"product":"kimi-code","backend":"kap","kimi_agent_protocol_version":"2.11.0","server_version":"2.11.0",\
             "capabilities":{"websocket":true,"prompt_submit_ack":true}}
             """.utf8))
-        precondition(meta211.usesConversationProtocol && meta211.capabilities.promptSubmitAck)
+        precondition(meta211.usesConversationProtocol && meta211.capabilities?.promptSubmitAck == true)
         let metaLegacy = try JSONDecoder().decode(ServerMeta.self, from: Data("""
             {"product":"kimi-code","backend":"kap","server_version":"2.10.2","capabilities":{"websocket":true}}
             """.utf8))
-        precondition(metaLegacy.usesConversationProtocol && !metaLegacy.capabilities.promptSubmitAck)
+        precondition(metaLegacy.usesConversationProtocol && metaLegacy.capabilities?.promptSubmitAck == false)
 
         // 2.11.0: immediate prompt admission ack & preparation-phase abort
         let ack = try await kap.sendPrompt(request, to: "ack")
